@@ -33,16 +33,20 @@ extension BridgeStore {
             defer {
                 let after = displayTransferSnapshot()
                 if after.reliable {
+                    let beforeWallpapers = Set(before.displays.filter(\.eligible).compactMap(\.wallpaperID))
+                    var newlyActivated = Set<String>()
                     for screen in after.displays where screen.eligible && (touched.contains(screen.id) || successful.contains { $0.displayID == screen.id }) {
                         let previous = before.displays.first { $0.id == screen.id }?.wallpaperID
                         if let current = screen.wallpaperID, current != previous {
                             history.recordSwitch(from: previous, to: current, on: screen.id)
+                            if !beforeWallpapers.contains(current) { newlyActivated.insert(current) }
                             onUserWallpaperChoice?(current, screen.id)
                             if !successful.isEmpty { supportPrompt?.recordSuccessfulActivation(wallpaperID: current) }
                         } else if successful.contains(where: { $0.displayID == screen.id }), let current = screen.wallpaperID {
                             onUserWallpaperChoice?(current, screen.id)
                         }
                     }
+                    if !newlyActivated.isEmpty { usage.recordActivations(newlyActivated) }
                 }
             }
             successful = try await WallpaperDisplayTransfer.execute(request, snapshot: { self.displayTransferSnapshot() },

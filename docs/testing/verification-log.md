@@ -31,6 +31,14 @@ entry's recorded result is not allowed.
 - The five focused scanner, planner, coordinator, panel removal and watcher suites passed all 113 tests. Real bookmarks cover moving a parent during enumeration; deleted, replaced and trashed roots stay unavailable.
 - The full macOS gate (`python3 scripts/test.py`) passed all 37 Python modules and 5,572 native tests; 0 failed, 70 skipped, 2 runtime warnings. No live iCloud, physical remount, UI run or Release build.
 
+## 2026-11-29 — Wallpaper usage tracking, Most used sort, and Inspector Usage row (#269)
+
+Added WallpaperUsageStore (UsageStats.json), Installed library Most used sort, and the Inspector Usage row with 6-language localizations and docs.
+
+- `python3 scripts/build.py --renderer-only` — exit 0 (built libwallpaper_bridge.a for worktree tests; no bridge diff)
+- `python3 scripts/test.py` (Homebrew Python 3.15) — exit 0; all 37 Python suites passed; XcodeGen regenerated project; native suite 5455 passed, 0 failed, 70 skipped of 5525 in 198s (including 148 tests across WallpaperUsageStoreTests, LibrarySortTests, InstalledBrowserModelTests, InspectorWordingTests, InspectorRenderTests, WallpaperHistoryStoreTests, WallpaperReapplyTests)
+- Gaps: live desktop UI inspection and Release app build were not run (not requested); visual layout verified via InspectorRenderTests across all 6 shipped languages.
+
 ## 2026-11-29 — Linked-folder removal and transient scan recovery
 
 - Two regression tests reproduced a queued Workshop replacement being authorized for Trash while its original project name was back but unreadable. Tests now cover persisted ownership, a missing/partial manifest, evicted content, and recovery without blocking unrelated known replacements.
@@ -89,12 +97,3 @@ Settings → Library & Steam → Linked folders: import what a folder gains, opt
 - Result: all 37 Python test modules (748 tests, including brand, design tokens, localization catalogs, doc links) passed; XcodeGen regenerated project; native suite 5434 passed, 0 failed, 70 skipped of 5504 in 167s
 - Coverage added: AppThemeTests (Christmas dates, mutual exclusivity, Liquid Glass preview/commit/validation), AppIconImageTests, SurfacePaletteTests (Christmas WCAG contrast & miniatures), PanelThemeTests (Liquid Glass opacity curve & window style), AppearanceSettingsTests, LibraryTileRulesTests, ShellRenderTests, SettingsSectionsLocalizationTests, WallpaperBackupTests, test_brand.py
 - Not run: Release build (not requested) and live desktop visual check of Liquid Glass translucency, Reduce Transparency toggle, and Christmas Dock icon/horizon on screen
-
-## 2026-11-27 — Fill with blurred backdrop (#268)
-
-- Added WallpaperScalingMode::FILL_BLURRED (5, fill_blurred, FillBlurred) across C++ Metal renderer, Rust core/bridge, Swift bindings, native video/lock-screen/preview layout, inspector, Settings > Displays, localization and docs.
-- python3 scripts/build.py --renderer-only -> OK (cargo release build + uniffi-bindgen Swift bindings regenerated).
-- python3 scripts/check_rust.py -> OK (core 447 passed, 5 desktop_window excluded; bridge 1004 passed; core-integration 20 passed; shader all passed; desktop/media/network opt-ins disabled).
-- python3 scripts/check_renderer.py -> OK (exit 0; backdrop_geometry_test, backdrop_scene_test, hdr_output_gpu_test, unchanged_present_test, metal_scene_draw_smoke, 12 generated cases + reload cycles; 7 local-asset/corpus tests skipped).
-- python3 scripts/test.py -> OK (all 37 Python test files passed; native unit/integration 5423 passed, 0 failed, 70 skipped; initial run had 1 unrelated PixivStoreTests timeout before clean rerun).
-- Gaps: live desktop, lock-screen, Mission Control and panel visual appearance not inspected on a display (no authorized desktop run); Release app not rebuilt.

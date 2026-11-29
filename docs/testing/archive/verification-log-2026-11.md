@@ -9,6 +9,15 @@ level.
 These are historical results about the trees they were taken on. They are not
 evidence about the current tree and must never be cited as such.
 
+## 2026-11-27 — Fill with blurred backdrop (#268)
+
+- Added WallpaperScalingMode::FILL_BLURRED (5, fill_blurred, FillBlurred) across C++ Metal renderer, Rust core/bridge, Swift bindings, native video/lock-screen/preview layout, inspector, Settings > Displays, localization and docs.
+- python3 scripts/build.py --renderer-only -> OK (cargo release build + uniffi-bindgen Swift bindings regenerated).
+- python3 scripts/check_rust.py -> OK (core 447 passed, 5 desktop_window excluded; bridge 1004 passed; core-integration 20 passed; shader all passed; desktop/media/network opt-ins disabled).
+- python3 scripts/check_renderer.py -> OK (exit 0; backdrop_geometry_test, backdrop_scene_test, hdr_output_gpu_test, unchanged_present_test, metal_scene_draw_smoke, 12 generated cases + reload cycles; 7 local-asset/corpus tests skipped).
+- python3 scripts/test.py -> OK (all 37 Python test files passed; native unit/integration 5423 passed, 0 failed, 70 skipped; initial run had 1 unrelated PixivStoreTests timeout before clean rerun).
+- Gaps: live desktop, lock-screen, Mission Control and panel visual appearance not inspected on a display (no authorized desktop run); Release app not rebuilt.
+
 ## 2026-11-26 — Lock-screen hover cursor reactivity (#266)
 
 - Added Shared/LockScreenPointerTracker.swift, DOM hover delivery in WebWallpaperProtocol/ScreenSaverWebSurface, and extension hover tracking in WallpaperSurface/WallpaperController for active lock-screen Scene and Web surfaces.
@@ -57,7 +66,6 @@ evidence about the current tree and must never be cited as such.
 - test.py: PASS (36/36 Python suites / 731 tests; 5453 passed, 0 failed, 70 skipped of 5523 native tests in 165s)
 - verifier-w4a: PASS (19/19 [MUST-FIX] blockers fixed & re-verified: cross-wallpaper usershortcut isolation, non-blocking Shortcuts runner, WebAudio iframe/seed sync, WebM trimmed audio/DTS/live seek, still-span/Web host sequencing & posters, zero-I/O AudioResponse UI, CoreAudio rollback & helper matching)
 - Gaps: Release .app not rebuilt (unrequested); opt-in --ui/desktop/live-Steam/local-corpus/WE-VM visual checks not run; Wave 4B (#27 Scene compat w/ WE VM, #28 Pixiv B & manual sync folder) remains queued
-
 ## 2026-11-26 — Wave 3B: automation matrix (#17b), per-wallpaper quality & VRAM diagnostics (#21), storage health (#22), .wmpack & per-display lock screen playlists (#23)
 
 - build.py --renderer-only: OK (rebuilt C++/Rust renderer and regenerated App/Bridge/Generated bindings)

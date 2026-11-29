@@ -2222,6 +2222,9 @@ texture entrances are not decoded-image or native-rendering evidence.
   three-quarter scale rounds rather than truncates, returning to full scale
   restores the exact size) without changing 2D canvas behavior; a perspective
   raster follows the surface without changing the canvas fallback.
+  `LayerComposite.AnEffectPlacesAFileTextureAtItsAuthoredSizeAtEveryRenderScale`
+  checks that a 64×32 inset keeps its edges on a 128×96 card at 100%, 75%
+  and 50%, while the shader's texel uniform follows the smaller buffer.
 - **2D scene resolution** — `RasterResolution.*` in `render_scale_test` (the
   sizing every backend shares): Canvas mode ignores the display completely and
   keeps the numbers `RenderScale.*` pins; Display mode makes the default target

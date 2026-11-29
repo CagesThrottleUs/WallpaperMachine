@@ -124,6 +124,28 @@ final class PanelThemeTests: XCTestCase {
     }
   }
 
+  func testLiquidGlassBackdropStaysActiveInANonKeyWindow() throws {
+    var prefs = AppThemePreferences()
+    prefs.windowStyle = .liquidGlass
+    prefs.glassTransparency = 100
+    let hosting = NSHostingController(rootView: WindowGlassBackdrop()
+      .environment(\.panelTheme, PanelTheme(preferences: prefs, appearance: .dark)))
+    let window = ControlPanelWindow.make(contentViewController: hosting, delegate: nil)
+    defer { window.close() }
+    hosting.view.layoutSubtreeIfNeeded()
+
+    func effect(in view: NSView) -> NSVisualEffectView? {
+      view as? NSVisualEffectView ?? view.subviews.lazy.compactMap(effect(in:)).first
+    }
+    XCTAssertFalse(window.isKeyWindow)
+    let backdrop = effect(in: hosting.view)
+    if NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency {
+      XCTAssertNil(backdrop)
+    } else {
+      XCTAssertEqual(try XCTUnwrap(backdrop).state, .active)
+    }
+  }
+
   func testControlPanelWindowStyleAppliesTranslucencyAndRespectsReduceTransparency() {
     let window = NSWindow(
       contentRect: NSRect(x: 0, y: 0, width: 200, height: 200), styleMask: [.titled],

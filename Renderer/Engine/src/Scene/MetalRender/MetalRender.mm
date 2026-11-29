@@ -3857,6 +3857,7 @@ void MetalRender::Impl::resolveTargetSizes(Scene& scene)
     for (auto& [name, target] : scene.renderTargets) resolve(resolve, name, target);
     for (const auto& [target, resolved] : sizes) {
         if (resolved.state != TargetExtent::State::Ready) continue;
+        target->use_authored_resolution = !resolved.physical;
         if (resolved.physical) {
             target->width = int32_t(resolved.size.width);
             target->height = int32_t(resolved.size.height);

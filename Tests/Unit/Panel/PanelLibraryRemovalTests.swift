@@ -36,6 +36,7 @@ final class PanelLibraryRemovalTests: PanelTestCase {
     }
     panel.store.history.recordSwitch(from: nil, to: "a", on: "primary")
     panel.store.history.recordSwitch(from: "a", to: "b", on: "primary")
+    panel.store.usage.recordActivations(["a", "b"])
   }
 
   func testDeleteAsksFirstAndAPanelWithNoWindowDeletesNothing() async throws {
@@ -73,6 +74,8 @@ final class PanelLibraryRemovalTests: PanelTestCase {
       XCTAssertEqual(panel.collections.collections.first?.wallpaperIDs, ["b"])
       XCTAssertEqual(panel.playlists.playlist(for: "primary").wallpaperIDs, ["b"])
       XCTAssertNil(panel.store.history.entries["primary"]?.recent.first { $0 == "a" })
+      XCTAssertFalse(panel.store.usage.stats(for: "a").hasUsage)
+      XCTAssertTrue(panel.store.usage.stats(for: "b").hasUsage)
       XCTAssertNil(controller.errors.message)
     }
   }

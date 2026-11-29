@@ -108,6 +108,42 @@ TEST_F(LayerComposite, TheAlphaOfTheChainIsWhatAnotherLayerReads)
         << "an alpha of 0.25, neither squared nor lost";
 }
 
+TEST_F(LayerComposite, AnEffectPlacesAFileTextureAtItsAuthoredSizeAtEveryRenderScale)
+{
+    ScenePackage package;
+    ImageLayer layer;
+    layer.model = package.AddImageModel("card", "util/white");
+    layer.size = { 128, 96 };
+    const auto inset = package.AddTexture("inset", Image::Solid(64, 32, { 255, 0, 0, 255 }));
+    layer.effects = { EffectUse(AddFragmentEffect(package, "inset", R"(
+varying vec2 v_TexCoord;
+uniform sampler2D g_Texture1;
+uniform vec4 g_Texture0Resolution;
+uniform vec4 g_Texture1Resolution;
+uniform vec4 g_Texture0Texel;
+void main() {
+    vec2 uv = (v_TexCoord - 0.5) * g_Texture0Resolution.xy / g_Texture1Resolution.xy + 0.5;
+    gl_FragColor = uv.x >= 0.0 && uv.y >= 0.0 && uv.x <= 1.0 && uv.y <= 1.0
+        ? texSample2D(g_Texture1, uv) : vec4(0.0, 0.0, 0.0, 1.0);
+    gl_FragColor.b = g_Texture0Texel.z / 255.0;
+}
+)", Json::array({ nullptr, inset }))) };
+    package.SetProject();
+    package.SetScene(SceneJson({}, { ImageLayerJson(layer) }));
+
+    for (double scale : { 1.0, 0.75, 0.5 }) {
+        SCOPED_TRACE(scale);
+        GpuScene scene(package, { .render_scale = scale });
+        ASSERT_TRUE(scene.ok()) << scene.error();
+        const Image picture = scene.Run(2);
+        ASSERT_FALSE(picture.empty()) << scene.error();
+        const auto raster_width = static_cast<uint8_t>(128 * scale);
+        EXPECT_TRUE(ExpectPixel(picture, 156, 84, { 255, 0, raster_width, 255 }, 2));
+        EXPECT_TRUE(ExpectPixel(picture, 166, 72, { 0, 0, raster_width, 255 }, 2));
+        EXPECT_TRUE(ExpectPixel(picture, 128, 92, { 0, 0, raster_width, 255 }, 2));
+    }
+}
+
 TEST_F(LayerComposite, AProcessedChildPreservesTheAlphaOfACopiedBackground)
 {
     ScenePackage package;

@@ -82,6 +82,8 @@ enum ClientPaths {
     static var sceneDrawVerdictsURL: URL { supportURL.appendingPathComponent("SceneDrawVerdicts.json") }
     /// Each wallpaper's measured energy use.
     static var energyRatingsURL: URL { supportURL.appendingPathComponent("EnergyRatings.json") }
+    /// Each wallpaper's recorded activation count and active duration.
+    static var usageStatsURL: URL { supportURL.appendingPathComponent("UsageStats.json") }
     /// Event-driven read-only snapshot of active wallpapers, playback, mute and presentation mode
     /// for external tools such as Raycast, SketchyBar or Stream Deck.
     static var automationStatusURL: URL { supportURL.appendingPathComponent("status.json") }

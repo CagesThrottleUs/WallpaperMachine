@@ -148,6 +148,7 @@ extension PanelController {
         case .playlistsAndHistory:
           playlists.forget(ids)
           store.history.forget(Set(ids))
+          store.usage.forget(Set(ids))
           workshop.updates.forget(ids)
           metadata.forget(ids)
           userShortcuts.removeAll(for: Set(ids))

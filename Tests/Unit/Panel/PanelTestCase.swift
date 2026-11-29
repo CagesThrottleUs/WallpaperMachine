@@ -16,9 +16,11 @@ class PanelTestCase: XCTestCase {
     await AccessibilityClient.connect()
   }
 
-  func makeStore(supportPrompt: SupportPromptStore? = nil) -> (store: BridgeStore, bridge: LayoutSnapshotBridge) {
+  func makeStore(
+    supportPrompt: SupportPromptStore? = nil, usage: WallpaperUsageStore? = nil
+  ) -> (store: BridgeStore, bridge: LayoutSnapshotBridge) {
     let bridge = LayoutSnapshotBridge(noPointer: .init())
-    let store = BridgeStore(bridge: bridge, supportPrompt: supportPrompt)
+    let store = BridgeStore(bridge: bridge, supportPrompt: supportPrompt, usage: usage)
     store.settingsSnapshot.displays = [
       BridgeDisplaySettingsRow(
         displayId: "primary",
@@ -36,10 +38,11 @@ class PanelTestCase: XCTestCase {
   /// first-run guide. The caller owns `shutdown()`.
   func makeController(
     displayTitles: DisplayTitleResolver = .renderer, supportPrompt: SupportPromptStore? = nil,
+    usage: WallpaperUsageStore? = nil,
     spaces: WallpaperSpaceMonitor? = nil, welcomeSeen: Bool = true,
     letterbox: VideoLetterboxStore? = nil, nativeSession: SteamNativeSession? = nil
   ) throws -> PanelFixture {
-    let fixture = makeStore(supportPrompt: supportPrompt)
+    let fixture = makeStore(supportPrompt: supportPrompt, usage: usage)
     return try PanelFixture(
       store: fixture.store, bridge: fixture.bridge, displayTitles: displayTitles, spaces: spaces,
       welcomeSeen: welcomeSeen, letterbox: letterbox, nativeSession: nativeSession)

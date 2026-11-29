@@ -22,9 +22,13 @@ final class InspectorRenderFixture {
   static let selected = "wp"
   static let displays = ["primary", "second"]
 
-  init(selecting kind: BridgeWallpaperKind = .projectScene, properties: [BridgePropertyDescriptor]? = nil) throws {
+  init(
+    selecting kind: BridgeWallpaperKind = .projectScene,
+    properties: [BridgePropertyDescriptor]? = nil,
+    usage: WallpaperUsageStore? = nil
+  ) throws {
     let bridge = InspectorPreviewBridge(noPointer: .init())
-    let store = BridgeStore(bridge: bridge)
+    let store = BridgeStore(bridge: bridge, usage: usage)
     bridge.store = store
     self.bridge = bridge
     panel = try PanelFixture(store: store, bridge: bridge, displayTitles: .renderer)

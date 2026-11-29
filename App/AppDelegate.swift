@@ -41,6 +41,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var updateActivity: NSBackgroundActivityScheduler?
     private var displayChangeObserver: NSObjectProtocol?
     private var powerOffObserver: NSObjectProtocol?
+    private var sleepObservers: [NSObjectProtocol] = []
+    private var systemAsleep = false
     /// Follows the drive of a library kept on another disk: stops its wallpapers when it goes, plays
     /// them when it returns, and opens a library the app launched without.
     private var libraryDrive: StorageVolumeMonitor?
@@ -242,6 +244,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             // A display that showed an edit was not asked for its picture; once it draws the saved
             // look again, Mission Control gets the picture it missed.
             created.onPropertyEditsOnDesktopEnded = { [weak self] in self?.schedulePosterRefresh() }
+            created.isUsageTrackingAllowed = { [weak self] in
+                guard let self else { return false }
+                return !self.shutdownInProgress && !self.systemAsleep && !(self.presentationPolicy?.isUnattended ?? false)
+            }
             AppLog.attach(created.bridge)
             // Reloading waits for a wallpaper being applied, so a page that lands meanwhile
             // appears once that finishes rather than failing.
@@ -303,6 +309,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         installDisplayChangeObserver()
         AppLog.info("startup: display change observer installed")
         installPowerOffObserver()
+        installSleepObservers()
         startLibraryDriveMonitor()
         installApplicationMenu()
         AppLog.info("startup: application menu installed")
@@ -879,10 +886,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             policy.onAttendanceChanged = { [weak self, weak policy] in
                 guard let self, let policy else { return }
                 self.menuBarEnergy.setUnattended(policy.isUnattended)
+                self.store?.syncUsage(flushingIfStopped: policy.isUnattended)
                 if !policy.isUnattended { self.presentUpdateReminderIfNeeded() }
             }
             // The policy started above, so a session locked at launch is already known.
             menuBarEnergy.setUnattended(policy.isUnattended)
+            store.syncUsage()
             // Records the system's memory-pressure events beside the app's footprint;
             // it never unloads or pauses anything.
             let pressure = MemoryPressureMonitor(presentingScenes: { [weak store] in
@@ -1449,6 +1458,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             NSWorkspace.shared.notificationCenter.removeObserver(powerOffObserver)
             self.powerOffObserver = nil
         }
+        for observer in sleepObservers {
+            NSWorkspace.shared.notificationCenter.removeObserver(observer)
+        }
+        sleepObservers.removeAll()
         displayRefresh.cancel()
         if let diagnostics {
             self.diagnostics = nil
@@ -1652,6 +1665,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         stopPlaybackMonitoring()
         wallpaperEnergy?.stop()
         wallpaperEnergy = nil
+        store?.usage.stop()
         menuBarEnergy.stop()
         telemetry?.stop()
         telemetry = nil
@@ -1728,6 +1742,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             }
         }
         presentationPolicy?.evaluate()
+        store?.syncUsage()
         if restoringPanel {
             showControlPanel(selection: controlPanelNavigation.selection ?? .wallpaper)
         }
@@ -1978,6 +1993,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 AppLog.info("system: logout, restart or shutdown announced")
             }
         }
+    }
+
+    private func installSleepObservers() {
+        let center = NSWorkspace.shared.notificationCenter
+        let willSleep = center.addObserver(
+            forName: NSWorkspace.willSleepNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.systemAsleep = true
+                self.store?.syncUsage(flushingIfStopped: true)
+            }
+        }
+        let didWake = center.addObserver(
+            forName: NSWorkspace.didWakeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.systemAsleep = false
+                self.store?.syncUsage()
+            }
+        }
+        sleepObservers = [willSleep, didWake]
     }
 
     /// Discover, which lists the downloads; a first visit starts its search, as the link to it does.

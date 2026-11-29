@@ -118,6 +118,9 @@ was run.
       through smoothly while keeping labels readable, works alongside both everyday tones
       and seasonal looks, and turns opaque automatically when macOS **Reduce Transparency**
       is enabled.
+- [ ] With **Liquid Glass** at 100% and **Reduce Transparency** off, open a menu bar app,
+      then focus another app's window. The visible part of the panel should keep its blur
+      and tint before, during and after each focus change.
 
 ## Library and import
 

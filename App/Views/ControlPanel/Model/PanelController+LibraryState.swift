@@ -116,6 +116,30 @@ extension PanelController {
   /// Moves whenever the history does, so a list sorted by last use knows to sort again.
   var historyRevision: UInt64 { store.history.revision }
 
+  /// Recorded activation counts and live active durations per wallpaper, for Installed's Most used sort.
+  var usageStats: [String: WallpaperUsageStats] { store.usage.allStats() }
+
+  /// Moves whenever recorded usage or active tracking changes, so a list sorted by Most used sorts again.
+  var usageRevision: UInt64 { store.usage.revision }
+
+  /// Usage stats for one wallpaper, including any active session currently running.
+  func wallpaperUsage(for id: String) -> WallpaperUsageStats {
+    _ = store.usage.revision
+    return store.usage.stats(for: id)
+  }
+
+  /// Whether `id` is currently accumulating active usage time.
+  func isWallpaperTrackingUsage(_ id: String) -> Bool {
+    _ = store.usage.revision
+    return store.usage.isTracking(id)
+  }
+
+  /// Commits elapsed active usage time so Installed's Most used sort and the inspector reflect
+  /// time spent while the panel was away, persisting when the save interval is due.
+  func refreshUsage() {
+    store.usage.commitElapsed(flushIfDue: true)
+  }
+
   private var supportedWallpaperIDs: Set<String> {
     Set(store.librarySnapshot.wallpapers.lazy.filter(\.supported).map(\.id))
   }
