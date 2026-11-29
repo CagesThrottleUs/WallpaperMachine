@@ -34,6 +34,14 @@ final class LinkedFolderCoordinatorTests: XCTestCase {
     func stop() { stopped?.open() }
   }
 
+  private struct ListingScanner: LinkedFolderScanning {
+    let listNames: @Sendable (String) throws -> [String]
+
+    func scan(_ folder: LinkedFolder) async -> LinkedFolderScan {
+      LinkedFolderScanner.scanNow(at: folder.url, expecting: folder.sourceRoot, listNames: listNames)
+    }
+  }
+
   private struct GatedStore: LinkedFolderStoring {
     let backing: LinkedFolderStore
     let gate: AsyncGate
@@ -80,15 +88,18 @@ final class LinkedFolderCoordinatorTests: XCTestCase {
     configureCoordinator(store: LinkedFolderStore(file: root.appendingPathComponent("LinkedFolders.json")))
   }
 
-  private func configureCoordinator(store: LinkedFolderStore) {
+  private func configureCoordinator(
+    store: LinkedFolderStore, scanner: (any LinkedFolderScanning)? = nil,
+    sleep: @escaping @Sendable (Duration) async throws -> Void = { _ in try await Task.sleep(for: .seconds(3600)) }
+  ) {
     coordinator = LinkedFolderCoordinator(
       store: store,
-      scanner: scanner, watch: { [unowned self] url, onChange in
+      scanner: scanner ?? self.scanner, watch: { [unowned self] url, onChange in
         watched.append(url.lastPathComponent)
         changeHandlers[url.lastPathComponent] = onChange
         return FakeWatcher(stopped: watcherStopped)
       },
-      sleep: { _ in try await Task.sleep(for: .seconds(3600)) },
+      sleep: sleep,
       notifications: NotificationCenter())
     coordinator.installedIDs = { [unowned self] in installed }
     coordinator.importer = { [unowned self] urls, _ in
@@ -523,6 +534,25 @@ final class LinkedFolderCoordinatorTests: XCTestCase {
     XCTAssertEqual(watchedDuringScan, ["Folder"])
   }
 
+  func testFileAddedDuringScanIsImportedWithoutAnotherEvent() async throws {
+    let scanner = ListingScanner { path in
+      let names = try FileManager.default.contentsOfDirectory(atPath: path)
+      if !names.contains("rain.mp4") {
+        try Data([1]).write(to: URL(fileURLWithPath: path).appendingPathComponent("rain.mp4"))
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: 60)], ofItemAtPath: path)
+      }
+      return names
+    }
+    configureCoordinator(store: LinkedFolderStore(file: root.appendingPathComponent("LinkedFolders.json")),
+                         scanner: scanner, sleep: { _ in })
+    let recovered = expectation(description: "the file added after enumeration was imported")
+    duringImport = { recovered.fulfill() }
+    _ = try await link()
+    await fulfillment(of: [recovered], timeout: 3)
+    await coordinator.waitForIdle()
+    XCTAssertEqual(imported, [["rain.mp4"]])
+  }
+
   /// While the library is away nothing is looked at again on a timer: its drive's return looks
   /// at every folder anyway.
   func testNothingIsRecheckedWhileTheLibraryIsAway() async throws {
@@ -557,6 +587,30 @@ final class LinkedFolderCoordinatorTests: XCTestCase {
 
     scanner.next = contents([])
     await look()
+    XCTAssertEqual(watched.last, "Folder")
+  }
+
+  func testRootLostDuringScanWaitsForAnEventInsteadOfPolling() async throws {
+    let parked = root.appendingPathComponent("Offline")
+    let scanner = ListingScanner { path in
+      let names = try FileManager.default.contentsOfDirectory(atPath: path)
+      if names.isEmpty { try FileManager.default.moveItem(atPath: path, toPath: parked.path) }
+      return names
+    }
+    configureCoordinator(store: LinkedFolderStore(file: root.appendingPathComponent("LinkedFolders.json")),
+                         scanner: scanner) { _ in
+      XCTFail("An unavailable source should wait for an event instead of polling")
+      try await Task.sleep(for: .seconds(3600))
+    }
+    let id = try await link()
+    XCTAssertTrue(coordinator.status(of: id).isUnavailable)
+    XCTAssertEqual(watched.last, root.lastPathComponent, "the folder's parent is watched while it is missing")
+
+    try Data().write(to: parked.appendingPathComponent("returned.txt"))
+    try FileManager.default.moveItem(at: parked, to: root.appendingPathComponent("Folder"))
+    changeHandlers[root.lastPathComponent]?()
+    await coordinator.waitForIdle()
+    XCTAssertFalse(coordinator.status(of: id).isUnavailable)
     XCTAssertEqual(watched.last, "Folder")
   }
 

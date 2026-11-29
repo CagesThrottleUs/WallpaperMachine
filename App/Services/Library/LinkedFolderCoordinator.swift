@@ -263,6 +263,7 @@ final class LinkedFolderCoordinator {
         // Read after the scan and with no wait before the import starts, so a file another import
         // put in the library meanwhile is seen as somebody else's, never claimed by this link.
         guard isStarted, let current = folders.first(where: { $0.id == id }), let installed = installedIDs?() else { return }
+        if case .changedDuringScan = scan { return recheck(id) }
         var record = current.record
         if case .contents = scan, retryFailedImports.remove(id) != nil {
             record.pending.merge(record.failed) { pending, _ in pending }

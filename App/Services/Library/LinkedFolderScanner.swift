@@ -74,11 +74,11 @@ struct LinkedFolderScanner: LinkedFolderScanning {
         return url.standardizedFileURL
     }
 
-    static func scanNow(at folder: URL, expecting expected: LinkedFolderSourceIdentity? = nil) -> LinkedFolderScan {
-        let files = FileManager.default
+    static func scanNow(at folder: URL, expecting expected: LinkedFolderSourceIdentity? = nil,
+                        listNames: (String) throws -> [String] = FileManager.default.contentsOfDirectory(atPath:)) -> LinkedFolderScan {
         guard let version = LinkedFolderDirectoryVersion.read(folder),
               let root = LinkedFolderSourceIdentity.read(folder), expected == nil || root == expected,
-              let names = try? files.contentsOfDirectory(atPath: folder.path) else { return .unavailable }
+              let names = try? listNames(folder.path) else { return .unavailable }
 
         var items: [LinkedFolderScan.Item] = []
         var dependencies: [String: String] = [:]
@@ -139,8 +139,9 @@ struct LinkedFolderScanner: LinkedFolderScanning {
                 return item
             }
         }
-        guard LinkedFolderDirectoryVersion.read(folder) == version,
+        guard let currentVersion = LinkedFolderDirectoryVersion.read(folder),
               LinkedFolderSourceIdentity.read(folder) == root else { return .unavailable }
+        guard currentVersion == version else { return .changedDuringScan }
         var contents = LinkedFolderScan.Contents(folder: folder, items: items, alsoPresent: present, identities: identities)
         contents.excludedSources = excludedSources
         contents.sourceRoot = root

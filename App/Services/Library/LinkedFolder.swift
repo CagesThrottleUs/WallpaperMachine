@@ -118,6 +118,7 @@ enum LinkedFolderScan: Equatable, Sendable {
     /// The folder is missing, unreadable, in the Trash or on a disk that is not connected:
     /// nothing may be concluded from it, and nothing is removed.
     case unavailable
+    case changedDuringScan
     case contents(Contents)
 
     struct Contents: Equatable, Sendable {
