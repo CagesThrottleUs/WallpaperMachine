@@ -187,6 +187,55 @@ final class LinkedFolderScannerTests: XCTestCase {
     }
   }
 
+  func testUnreadableReturningProjectProtectsItsQueuedWorkshopCopyAcrossRestart() throws {
+    let original = try project("Original title", manifest: #"{"workshopid":"710"}"#)
+    let first = try contents()
+    var link = LinkedFolder(path: folder.path, sourceRoot: first.sourceRoot, mirrorsDeletions: true)
+    let item = try XCTUnwrap(first.items.first)
+    LinkedFolderPlanner.recordImport(item, importedID: item.libraryID, owned: true, mirrorsDeletions: true, in: &link.record)
+    let moved = folder.appendingPathComponent("New title")
+    try FileManager.default.moveItem(at: original, to: moved)
+    _ = try look(&link.record, installed: ["710"])
+    try Data(#"{"workshopid":"920"}"#.utf8).write(to: moved.appendingPathComponent("project.json"))
+    _ = try look(&link.record, installed: ["710"])
+    let next = try XCTUnwrap(look(&link.record, installed: ["710"]).imports.first)
+    LinkedFolderPlanner.recordImport(next, importedID: next.libraryID, owned: true, mirrorsDeletions: true, in: &link.record)
+    link = try JSONDecoder().decode(LinkedFolder.self, from: JSONEncoder().encode(link))
+    let installed: Set<String> = ["710", "920"]
+    _ = try project("Unrelated unfinished project")
+    try Data().write(to: folder.appendingPathComponent("Unrelated unfinished project/.asset.icloud"))
+    XCTAssertEqual(try look(&link.record, installed: installed).removals, ["710"])
+    let beforeReturn = LinkedFolderRemoval(link: link, scan: try contents())
+    XCTAssertTrue(beforeReturn.sourceStillAllowsTrash("710"))
+
+    try FileManager.default.createDirectory(at: original, withIntermediateDirectories: false)
+    XCTAssertFalse(beforeReturn.sourceStillAllowsTrash("710"))
+    for _ in 0..<2 {
+      XCTAssertEqual(try look(&link.record, installed: installed).removals, [])
+      XCTAssertFalse(LinkedFolderRemoval(link: link, scan: try contents()).sourceStillAllowsTrash("710"))
+    }
+    try Data(#"{"workshopid":"#.utf8).write(to: original.appendingPathComponent("project.json"))
+    XCTAssertEqual(try look(&link.record, installed: installed).removals, [])
+    XCTAssertFalse(LinkedFolderRemoval(link: link, scan: try contents()).sourceStillAllowsTrash("710"))
+    try Data(#"{"workshopid":"710"}"#.utf8).write(to: original.appendingPathComponent("project.json"))
+    try Data().write(to: original.appendingPathComponent(".asset.icloud"))
+    XCTAssertEqual(try look(&link.record, installed: installed).removals, [])
+    try FileManager.default.removeItem(at: original.appendingPathComponent(".asset.icloud"))
+    XCTAssertEqual(try look(&link.record, installed: installed).removals, [])
+    XCTAssertEqual(link.record.entries.first { $0.path == "Original title" && $0.owned }?.libraryID, "710")
+  }
+
+  func testLegacyQueuedReplacementWaitsWhenAProjectCannotBeIdentified() throws {
+    let incomplete = folder.appendingPathComponent("Unknown title")
+    var link = LinkedFolder(path: folder.path, sourceRoot: try contents().sourceRoot, mirrorsDeletions: true)
+    link.record.pendingRemovals = ["710"]
+    try FileManager.default.createDirectory(at: incomplete, withIntermediateDirectories: false)
+    XCTAssertEqual(try look(&link.record, installed: ["710"]).removals, [])
+    XCTAssertFalse(LinkedFolderRemoval(link: link, scan: try contents()).sourceStillAllowsTrash("710"))
+    try FileManager.default.removeItem(at: incomplete)
+    XCTAssertEqual(try look(&link.record, installed: ["710"]).removals, ["710"])
+  }
+
   func testEqualSizeAndDateAtomicReplacementsMustSettleIndividually() throws {
     let file = folder.appendingPathComponent("rain.mp4")
     let date = Date(timeIntervalSince1970: 1_600_000_000)

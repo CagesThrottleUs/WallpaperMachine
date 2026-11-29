@@ -74,6 +74,7 @@ struct LinkedFolderRecord: Codable, Equatable, Sendable {
     var heldRemovals: [String] = []
     /// The pending replacements the user already approved; absent in older records.
     var confirmedReplacements: Set<String>?
+    var importedNames: [String: String]?
     struct PlaceholderEvidence: Codable, Equatable, Sendable {
         var versions: [String: LinkedFolderPlaceholderVersion]
         var unresolved: Set<LinkedFolderSourceIdentity>
@@ -136,6 +137,19 @@ enum LinkedFolderScan: Equatable, Sendable {
         var placeholders: [String: LinkedFolderPlaceholderVersion] = [:]
         var hasUnverifiableSources = false
         var hasUnidentifiedSources: Bool { hasUnverifiableSources || !placeholders.isEmpty }
+
+        func eligibleReplacements(in record: LinkedFolderRecord) -> Set<String> {
+            guard !record.pendingRemovals.isEmpty, !hasUnidentifiedSources else { return [] }
+            let readable = Set(items.map(\.path))
+            let liveIDs = Set(items.map { $0.libraryID.lowercased() })
+            let unclassified = present.subtracting(readable)
+            let unknownLegacySource = !identities.keys.allSatisfy(readable.contains)
+            return Set(record.pendingRemovals.filter { id in
+                guard !liveIDs.contains(id.lowercased()) else { return false }
+                guard let name = record.importedNames?[id] else { return !unknownLegacySource }
+                return !unclassified.contains(name)
+            })
+        }
 
         init(folder: URL, items: [Item], alsoPresent: Set<String> = [], identities: [String: LinkedFolderSourceIdentity]? = nil) {
             self.folder = folder

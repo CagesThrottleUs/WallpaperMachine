@@ -116,9 +116,9 @@ actor WallpaperImportService {
     }
 
     /// The id of this project and the base it copies, if it is a preset.
-    nonisolated static func projectSource(at source: URL) -> (id: String, dependency: String?) {
+    nonisolated static func projectSource(at source: URL) -> (id: String, dependency: String?)? {
         let name = source.lastPathComponent
-        let manifest = readManifest(at: source)
+        guard let manifest = readManifest(at: source) else { return nil }
         return (workshopID(name) ?? inferredWorkshopID(in: manifest) ?? name, presetDependency(in: manifest))
     }
 

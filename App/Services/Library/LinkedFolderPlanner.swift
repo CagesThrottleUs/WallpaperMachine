@@ -210,8 +210,12 @@ enum LinkedFolderPlanner {
             installed.contains($0) && !referenced.contains($0) && seen.insert($0).inserted
         } : []
         next.entries = entries.sorted { $0.path < $1.path }
+        if let names = next.importedNames {
+            let owned = Set(entries.filter(\.owned).map(\.libraryID)).union(next.pendingRemovals).union(next.heldRemovals)
+            next.importedNames = names.filter { owned.contains($0.key) }
+        }
         plan.held = holdMassRemovals(in: &next, beforeScan: record.entries)
-        plan.removals = contents.hasUnidentifiedSources ? [] : dueRemovals(next, installed: installed)
+        plan.removals = contents.hasUnidentifiedSources ? [] : dueRemovals(next, installed: installed, scan: contents)
         plan.record = next
         return plan
     }
@@ -221,10 +225,12 @@ enum LinkedFolderPlanner {
     /// Only exact ids: a wallpaper that matches only by case may be somebody else's on a
     /// case-sensitive volume. `recordImport` keeps the library's spelling, so the link's own ids
     /// match exactly.
-    static func dueRemovals(_ record: LinkedFolderRecord, installed: Set<String>) -> [String] {
+    static func dueRemovals(_ record: LinkedFolderRecord, installed: Set<String>, scan: LinkedFolderScan.Contents? = nil) -> [String] {
         let keep = Set(record.entries.filter { $0.state != .leaving }.map { $0.libraryID.lowercased() })
+        let eligible = scan?.eligibleReplacements(in: record)
+        let replacements = record.pendingRemovals.filter { eligible?.contains($0) != false }
         var seen = Set<String>()
-        return (record.entries.filter { $0.state == .leaving && $0.owned }.map(\.libraryID) + record.pendingRemovals)
+        return (record.entries.filter { $0.state == .leaving && $0.owned }.map(\.libraryID) + replacements)
             .filter { installed.contains($0) && !keep.contains($0.lowercased()) && seen.insert($0).inserted }
     }
 
@@ -272,7 +278,11 @@ enum LinkedFolderPlanner {
             record.entries.append(entry)
             record.entries.sort { $0.path < $1.path }
         }
-        if owned { record.pendingRemovals.removeAll { $0 == id } }
+        if owned {
+            record.pendingRemovals.removeAll { $0 == id }
+            if record.importedNames == nil { record.importedNames = [:] }
+            record.importedNames?[id] = item.path
+        }
     }
 
     /// What an import report says became of `item`: the id it has in the library (identical

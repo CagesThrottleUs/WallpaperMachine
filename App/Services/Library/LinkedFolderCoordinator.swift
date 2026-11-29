@@ -361,11 +361,11 @@ final class LinkedFolderCoordinator {
 
     /// What is due to be removed for the link now, read from its current record: nothing once it
     /// is unlinked or Mirror deletions is off, or while the library is not read.
-    private func dueRemovals(_ id: UUID) -> [String] {
+    private func dueRemovals(_ id: UUID, scan: LinkedFolderScan.Contents) -> [String] {
         guard isStarted, pendingEdits[id] == nil,
               let link = folders.first(where: { $0.id == id }), link.mirrorsDeletions,
               let installed = installedIDs?() else { return [] }
-        return LinkedFolderPlanner.dueRemovals(link.record, installed: installed)
+        return LinkedFolderPlanner.dueRemovals(link.record, installed: installed, scan: scan)
     }
 
     /// Removes what the link has due after any import of this look, so the item a renamed and
@@ -378,7 +378,7 @@ final class LinkedFolderCoordinator {
             return self.changes[id, default: 0] != changesAtScan || self.dirty.contains(id)
         }
         guard !changed(), !scan.hasUnidentifiedSources else { return }
-        let due = dueRemovals(id)
+        let due = dueRemovals(id, scan: scan)
         guard !due.isEmpty else { return }
         guard let remover, let link = folders.first(where: { $0.id == id }) else {
             AppLog.info("linked folders: \(due.count) removal(s) wait for the control panel to open")
@@ -396,7 +396,7 @@ final class LinkedFolderCoordinator {
             LinkedFolderPlanner.recordRemoved(removed, in: &link.record)
             for id in removed { link.destinations?[id] = nil }
         }
-        if !removed.isEmpty, !dueRemovals(id).isEmpty { schedule(id) }
+        if !removed.isEmpty, !dueRemovals(id, scan: scan).isEmpty { schedule(id) }
         if !removed.isEmpty { AppLog.info("linked folders: retired \(removed.count) linked wallpaper(s)") }
         if let failure = result.failure {
             statuses[id]?.failure = failure

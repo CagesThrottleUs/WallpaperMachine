@@ -34,9 +34,15 @@ struct LinkedFolderRemoval: Sendable {
         folder = scan.folder
         sourceRoot = link.sourceRoot
         directoryVersion = !scan.hasUnidentifiedSources && scan.sourceRoot == sourceRoot ? scan.directoryVersion : nil
-        departures = Dictionary(grouping: link.record.entries.filter { $0.owned && $0.state == .leaving },
-                                by: \.libraryID).mapValues { $0.map(\.path) }
-        replacements = Set(link.record.pendingRemovals)
+        var names = Dictionary(grouping: link.record.entries.filter { $0.owned && $0.state == .leaving },
+                               by: \.libraryID).mapValues { $0.map(\.path) }
+        replacements = scan.eligibleReplacements(in: link.record)
+        for id in replacements {
+            if let name = link.record.importedNames?[id], !scan.present.contains(name) {
+                names[id, default: []].append(name)
+            }
+        }
+        departures = names
         destinations = link.destinations ?? [:]
     }
 

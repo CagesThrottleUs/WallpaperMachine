@@ -119,7 +119,7 @@ struct LinkedFolderScanner: LinkedFolderScanning {
             guard let stamp = Self.stamp(at: url, source: source, values: values) else { continue }
             // A project copied from the Workshop under another name is filed under its item's id.
             if isFolder {
-                let project = WallpaperImportService.projectSource(at: url)
+                guard let project = WallpaperImportService.projectSource(at: url) else { continue }
                 libraryID = project.id
                 dependencies[name] = project.dependency
             }
