@@ -25,6 +25,12 @@ and moves whatever falls past ten verbatim into a monthly file under
 [archive/](archive/); promote anything durable before it goes. Editing an
 entry's recorded result is not allowed.
 
+## 2026-11-29 — Linked-folder moves, source case aliases and removal confirmations
+
+- The case-only source rename failed before the fix on case-insensitive APFS: an incomplete project was eligible and a readable replacement could not retire its old copy. The panel regression passes with temporary source and library directories.
+- The five focused scanner, planner, coordinator, panel removal and watcher suites passed all 113 tests. Real bookmarks cover moving a parent during enumeration; deleted, replaced and trashed roots stay unavailable.
+- The full macOS gate (`python3 scripts/test.py`) passed all 37 Python modules and 5,572 native tests; 0 failed, 70 skipped, 2 runtime warnings. No live iCloud, physical remount, UI run or Release build.
+
 ## 2026-11-29 — Linked-folder removal and transient scan recovery
 
 - Two regression tests reproduced a queued Workshop replacement being authorized for Trash while its original project name was back but unreadable. Tests now cover persisted ownership, a missing/partial manifest, evicted content, and recovery without blocking unrelated known replacements.
@@ -92,10 +98,3 @@ Settings → Library & Steam → Linked folders: import what a folder gains, opt
 - python3 scripts/check_renderer.py -> OK (exit 0; backdrop_geometry_test, backdrop_scene_test, hdr_output_gpu_test, unchanged_present_test, metal_scene_draw_smoke, 12 generated cases + reload cycles; 7 local-asset/corpus tests skipped).
 - python3 scripts/test.py -> OK (all 37 Python test files passed; native unit/integration 5423 passed, 0 failed, 70 skipped; initial run had 1 unrelated PixivStoreTests timeout before clean rerun).
 - Gaps: live desktop, lock-screen, Mission Control and panel visual appearance not inspected on a display (no authorized desktop run); Release app not rebuilt.
-
-## 2026-11-26 — Lock-screen hover cursor reactivity (#266)
-
-- Added Shared/LockScreenPointerTracker.swift, DOM hover delivery in WebWallpaperProtocol/ScreenSaverWebSurface, and extension hover tracking in WallpaperSurface/WallpaperController for active lock-screen Scene and Web surfaces.
-- Targeted: python3 scripts/test.py --only LockScreenPointerTrackerTests (5/5 passed), ScreenSaverWebSurfaceTests (19/19 passed), WebWallpaperPageMessageTests (3/3 passed).
-- Gate: python3 scripts/test.py — all 37 Python test modules OK; native suite 5422 passed, 0 failed, 70 skipped of 5492 (182s).
-- Skips/gaps: 70 pre-existing skips in full suite; Release app not rebuilt; live macOS lock-screen cursor updates inside the sandboxed WallpaperMachineExtension were not exercised on a locked desktop.

@@ -9,6 +9,13 @@ level.
 These are historical results about the trees they were taken on. They are not
 evidence about the current tree and must never be cited as such.
 
+## 2026-11-26 — Lock-screen hover cursor reactivity (#266)
+
+- Added Shared/LockScreenPointerTracker.swift, DOM hover delivery in WebWallpaperProtocol/ScreenSaverWebSurface, and extension hover tracking in WallpaperSurface/WallpaperController for active lock-screen Scene and Web surfaces.
+- Targeted: python3 scripts/test.py --only LockScreenPointerTrackerTests (5/5 passed), ScreenSaverWebSurfaceTests (19/19 passed), WebWallpaperPageMessageTests (3/3 passed).
+- Gate: python3 scripts/test.py — all 37 Python test modules OK; native suite 5422 passed, 0 failed, 70 skipped of 5492 (182s).
+- Skips/gaps: 70 pre-existing skips in full suite; Release app not rebuilt; live macOS lock-screen cursor updates inside the sandboxed WallpaperMachineExtension were not exercised on a locked desktop.
+
 ## 2026-11-26 — Prewarm the optimized Xcode compiler outside the release path
 
 - The five successful Version runs v1.11.1–v1.15.0 had a median elapsed time of 24m16s. For v1.15.0, Xcode took 11m19s; about five minutes waiting for the macOS runner and 1m41s for packaging/notarization are not addressed by a compiler cache.
