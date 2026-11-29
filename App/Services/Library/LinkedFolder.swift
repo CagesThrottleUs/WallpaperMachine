@@ -66,7 +66,7 @@ struct LinkedFolderRecord: Codable, Equatable, Sendable {
     /// What the last check saw of files waiting to be imported. One is imported once two checks
     /// in a row see the same size and modification date, so a file still being copied is not.
     var pending: [String: LinkedFolderStamp] = [:]
-    /// Files whose last import failed, as they were then: not tried again until they change.
+    /// Files whose last import failed: retried on change, relaunch or library-drive recovery.
     var failed: [String: LinkedFolderStamp] = [:]
     /// Library items due to be removed that no file stands for any more: the item a renamed and
     /// changed file was imported anew from.
@@ -114,6 +114,7 @@ enum LinkedFolderScan: Equatable, Sendable {
         /// evicted to a `.name.icloud` placeholder, a project folder whose contents cannot be read.
         /// A recorded file whose name is here is never taken for deleted.
         var present: Set<String>
+        var directoryVersion: LinkedFolderDirectoryVersion?
 
         init(folder: URL, items: [Item], alsoPresent: Set<String> = []) {
             self.folder = folder

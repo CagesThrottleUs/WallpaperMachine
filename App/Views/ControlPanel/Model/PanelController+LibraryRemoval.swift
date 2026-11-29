@@ -70,36 +70,51 @@ extension PanelController {
   /// anything moves, and only ids it still names are removed. Ids no longer installed count as
   /// removed. Answers the removed ids; one that could not be moved stays due.
   func removeLinkedFolderWallpapers(
-    _ ids: [String], destinations: [String: LinkedFolderDestinationIdentity],
+    _ ids: [String], removal: LinkedFolderRemoval,
     stillDue: @escaping @MainActor () -> Set<String>
-  ) async throws -> [String] {
-    var removed: [String] = []
-    try await store.commands.run(choosing: deletionDisplaySlots) {
+  ) async -> LinkedFolderRemovalResult {
+    var result = LinkedFolderRemovalResult()
+    await store.commands.run(choosing: deletionDisplaySlots) {
       let current = stillDue()
       let installed = Set(store.librarySnapshot.wallpapers.map(\.id))
       let wanted = ids.filter(current.contains)
-      removed = wanted.filter { !installed.contains($0) }
-      var due: [String] = []
-      for id in wanted.filter(installed.contains).prefix(Self.batchLimit) {
-        guard let expected = destinations[id] else { removed.append(id); continue }
-        guard let actual = LinkedFolderDestinationIdentity.read(ClientPaths.libraryURL.appendingPathComponent(id)) else { continue }
-        if actual == expected { due.append(id) } else { removed.append(id) }
-      }
+      let library = ClientPaths.libraryURL
+      let checked = await LinkedFolderRemovalPreflight().check(
+        Array(wanted.lazy.filter(installed.contains).prefix(Self.batchLimit)), removal: removal, library: library)
+      let authorized = stillDue()
+      result.retired = (wanted.filter { !installed.contains($0) } + checked.retired).filter(authorized.contains)
+      let due = checked.due.filter(authorized.contains)
       guard !due.isEmpty else { return }
-      let report = try await store.deleteWallpapersAsync(ids: due) { url in
-        let id = url.lastPathComponent
-        guard stillDue().contains(id), let expected = destinations[id],
-              LinkedFolderDestinationIdentity.read(url) == expected else { throw CancellationError() }
-        try recycleWallpaperFolder(url)
+      var moved: [String] = []
+      var sceneStorage: [String]
+      do {
+        let report = try await store.deleteWallpapersAsync(ids: due) { url in
+          let id = url.lastPathComponent
+          guard stillDue().contains(id), let expected = removal.destinations[id],
+                LinkedFolderDestinationIdentity.read(url) == expected,
+                removal.sourceStillAllowsTrash(id) else { throw CancellationError() }
+          try recycleWallpaperFolder(url)
+          moved.append(id)
+        }
+        let deleted = Set(report.deleted)
+        sceneStorage = moved.filter { !deleted.contains($0) }
+        result.failure = report.playbackError?.localizedDescription
+        for failure in report.failures where !(failure.error is CancellationError) {
+          result.failure = result.failure ?? failure.error.localizedDescription
+          AppLog.warn("linked folders: could not finish removing \(failure.id): \(failure.error.localizedDescription)")
+        }
+      } catch {
+        sceneStorage = moved
+        result.failure = error.localizedDescription
       }
-      removed += report.deleted
-      try await forgetLibraryMetadata(report.deleted)
-      for failure in report.failures {
-        AppLog.warn("linked folders: could not move \(failure.id) to Trash: \(failure.error.localizedDescription)")
-      }
-      if let error = report.playbackError { throw error }
+      result.retired += moved
+      guard !moved.isEmpty else { return }
+      var work = Self.cleanupWork(moved)
+      if !sceneStorage.isEmpty { work[.sceneStorage] = sceneStorage }
+      let cleanupFailure = await finishLinkedCleanup(work)
+      result.failure = result.failure ?? cleanupFailure?.localizedDescription
     }
-    return removed
+    return result
   }
 
   /// Deletion can affect every independent display. Automatic choices give way while its
@@ -115,22 +130,88 @@ extension PanelController {
     return WallpaperActionError(message: "\(deletion.localizedDescription)\n\n\(playback.localizedDescription)")
   }
 
-  /// Everything the app kept about wallpapers that are gone: favorites, playlist entries,
-  /// automation rules, history, update marks, collection membership, saved presets and image
-  /// placements. Every cleanup runs even when one throws, and the first error is the one raised.
+  private enum Cleanup: String, CaseIterable {
+    case favorites, playlistsAndHistory, automations, collections, placements, trim, sceneStorage, presets
+  }
+
+  private static func cleanupWork(_ ids: [String]) -> [Cleanup: [String]] {
+    Dictionary(uniqueKeysWithValues: Cleanup.allCases.filter { $0 != .sceneStorage }.map { ($0, ids) })
+  }
+
   func forgetLibraryMetadata(_ ids: [String]) async throws {
-    var firstError: Error?
-    do { try forgetFavorites(ids) } catch { firstError = error }
-    playlists.forget(ids)
-    do { try automations.forgetWallpapers(Set(ids)) } catch { firstError = firstError ?? error }
-    store.history.forget(Set(ids))
-    workshop.updates.forget(ids)
-    do { try collections.forget(ids) } catch { firstError = firstError ?? error }
-    metadata.forget(ids)
-    do { try await presets.forget(wallpaperIDs: ids) } catch { firstError = firstError ?? error }
-    do { try imagePlacement.forget(Set(ids)) } catch { firstError = firstError ?? error }
-    userShortcuts.removeAll(for: Set(ids))
-    do { try videoTrim.forget(Set(ids)) } catch { firstError = firstError ?? error }
+    let (_, firstError) = await clean(Self.cleanupWork(ids))
     if let firstError { throw firstError }
+  }
+
+  private func clean(_ work: [Cleanup: [String]]) async -> (failed: [Cleanup: [String]], firstError: Error?) {
+    var failed: [Cleanup: [String]] = [:]
+    var firstError: Error?
+    for step in Cleanup.allCases {
+      guard let ids = work[step], !ids.isEmpty else { continue }
+      do {
+        switch step {
+        case .favorites: try forgetFavorites(ids)
+        case .playlistsAndHistory:
+          playlists.forget(ids)
+          store.history.forget(Set(ids))
+          workshop.updates.forget(ids)
+          metadata.forget(ids)
+          userShortcuts.removeAll(for: Set(ids))
+        case .automations: try automations.forgetWallpapers(Set(ids))
+        case .collections: try collections.forget(ids)
+        case .placements: try imagePlacement.forget(Set(ids))
+        case .trim: try videoTrim.forget(Set(ids))
+        case .sceneStorage:
+          for id in ids {
+            do { try WallpaperDeletionService.forgetSceneStorage(id: id) }
+            catch { failed[step, default: []].append(id); firstError = firstError ?? error }
+          }
+        case .presets: try await presets.forget(wallpaperIDs: ids)
+        }
+      } catch {
+        failed[step] = ids
+        firstError = firstError ?? error
+      }
+    }
+    return (failed, firstError)
+  }
+
+  private static let pendingCleanupKey = "WallpaperMachine.linkedFolderRemovalCleanup"
+
+  func retryLinkedFolderCleanup() async {
+    guard defaults.object(forKey: Self.pendingCleanupKey) != nil else { return }
+    await store.commands.run {
+      if let error = await finishLinkedCleanup([:]) {
+        AppLog.warn("linked folders: could not finish metadata cleanup: \(error.localizedDescription)")
+      }
+    }
+  }
+
+  private func finishLinkedCleanup(_ new: [Cleanup: [String]]) async -> Error? {
+    var pending = defaults.dictionary(forKey: Self.pendingCleanupKey) as? [String: [String]] ?? [:]
+    let newIDs = Set(new.values.joined())
+    for step in Cleanup.allCases {
+      let previous = (pending[step.rawValue] ?? []).filter { !newIDs.contains($0) }
+      let combined = previous + (new[step] ?? [])
+      pending[step.rawValue] = combined.isEmpty ? nil : combined
+    }
+    guard !pending.isEmpty else { return nil }
+    if !new.isEmpty { defaults.set(pending, forKey: Self.pendingCleanupKey) }
+    let attempted = new.isEmpty ? Set(pending.values.joined()) : newIDs
+    let library = ClientPaths.libraryURL
+    let candidates = await LinkedFolderRemovalPreflight().cleanupCandidates(attempted, library: library)
+    guard let version = candidates.version, LinkedFolderDirectoryVersion.read(library) == version else { return nil }
+    let work = Dictionary(uniqueKeysWithValues: Cleanup.allCases.map { step in
+      (step, (pending[step.rawValue] ?? []).filter(candidates.absent.contains))
+    })
+    let (failed, firstError) = await clean(work)
+    let settled = candidates.absent.union(candidates.occupied)
+    for step in Cleanup.allCases {
+      let remaining = (pending[step.rawValue] ?? []).filter { !settled.contains($0) } + (failed[step] ?? [])
+      pending[step.rawValue] = remaining.isEmpty ? nil : remaining
+    }
+    if pending.isEmpty { defaults.removeObject(forKey: Self.pendingCleanupKey) }
+    else { defaults.set(pending, forKey: Self.pendingCleanupKey) }
+    return firstError
   }
 }

@@ -47,12 +47,12 @@ final class LinkedFolderCoordinatorTests: XCTestCase {
   }
 
   /// A remover that removes whatever is still due when its turn comes, as the panel's does.
-  private func remover(_ log: @escaping @MainActor ([String]) -> Void) -> @MainActor ([String], [String: LinkedFolderDestinationIdentity], @escaping @MainActor () -> Set<String>) async throws -> [String] {
+  private func remover(_ log: @escaping @MainActor ([String]) -> Void) -> LinkedFolderCoordinator.Remover {
     { [unowned self] ids, _, stillDue in
       let due = ids.filter(stillDue().contains)
       log(due)
       installed.subtract(due)
-      return due
+      return .init(retired: due)
     }
   }
 
@@ -77,8 +77,12 @@ final class LinkedFolderCoordinatorTests: XCTestCase {
     watched = []
     changeHandlers = [:]
     duringImport = nil
+    configureCoordinator(store: LinkedFolderStore(file: root.appendingPathComponent("LinkedFolders.json")))
+  }
+
+  private func configureCoordinator(store: LinkedFolderStore) {
     coordinator = LinkedFolderCoordinator(
-      store: LinkedFolderStore(file: root.appendingPathComponent("LinkedFolders.json")),
+      store: store,
       scanner: scanner, watch: { [unowned self] url, onChange in
         watched.append(url.lastPathComponent)
         changeHandlers[url.lastPathComponent] = onChange
@@ -129,6 +133,48 @@ final class LinkedFolderCoordinatorTests: XCTestCase {
   private func look() async {
     coordinator.reconcileAll()
     await coordinator.waitForIdle()
+  }
+
+  private func importWithUnwritableRecord() async throws -> (UUID, LinkedFolderStore, () throws -> Void) {
+    let directory = root.appendingPathComponent("Records")
+    let aside = root.appendingPathComponent("SavedRecords")
+    let store = LinkedFolderStore(file: directory.appendingPathComponent("LinkedFolders.json"))
+    configureCoordinator(store: store)
+    scanner.next = contents(["rain.mp4"])
+    let id = try await link()
+    let files = FileManager.default
+    try files.moveItem(at: directory, to: aside)
+    try Data().write(to: directory)
+    await look()
+    XCTAssertEqual(coordinator.folders.first?.record.entries.first?.owned, true)
+    XCTAssertNotNil(coordinator.status(of: id).failure)
+    return (id, store, {
+      try files.removeItem(at: directory)
+      try files.moveItem(at: aside, to: directory)
+    })
+  }
+
+  func testUnchangedScanRetriesTheFailedRecordSaveWithoutReimporting() async throws {
+    let (id, store, repair) = try await importWithUnwritableRecord()
+    try repair()
+    await look()
+    XCTAssertEqual(try store.load().first?.record.entries.first?.owned, true)
+    XCTAssertNil(coordinator.status(of: id).failure)
+    XCTAssertEqual(imported, [["rain.mp4"]])
+  }
+
+  func testShutdownRetriesUnsavedRecordAndReportsPersistentFailure() async throws {
+    let (id, store, repair) = try await importWithUnwritableRecord()
+    do {
+      try await coordinator.shutdown()
+      XCTFail("shutdown reported success while the ownership record was still unwritable")
+    } catch {
+      XCTAssertNotNil(coordinator.status(of: id).failure)
+    }
+    try repair()
+    try await coordinator.shutdown()
+    XCTAssertEqual(try store.load().first?.record.entries.first?.owned, true)
+    XCTAssertEqual(imported, [["rain.mp4"]])
   }
 
   func testUnlinkSurvivesAReconcileThatCommitsDuringTheSave() async throws {
@@ -188,7 +234,7 @@ final class LinkedFolderCoordinatorTests: XCTestCase {
 
     let store = LinkedFolderStore(file: root.appendingPathComponent("LinkedFolders.json"))
     let shutdown = Task {
-      await coordinator.shutdown()
+      try await coordinator.shutdown()
       return try store.load().first?.record.entries.first
     }
     await watcherStopped.wait()
@@ -212,6 +258,39 @@ final class LinkedFolderCoordinatorTests: XCTestCase {
     XCTAssertEqual(reloaded.first?.record.entries.map(\.libraryID), ["local-rain.mp4"])
   }
 
+  func testEditingSourceAfterLibraryCopyIsDeletedImportsItAgain() async throws {
+    let name = "rain.html"
+    let id = "local-" + name
+    let library = root.appendingPathComponent("Library")
+    let folder = root.appendingPathComponent("Folder")
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    let source = folder.appendingPathComponent(name)
+    let destination = library.appendingPathComponent(id)
+    try Data("first".utf8).write(to: source)
+    let store = LibraryImportStore(library: library)
+    coordinator.importer = { [unowned self] urls, replacing, expected in
+      let report = try await store.importAndWait(urls, replacingOwned: replacing, expectedIDs: expected)
+      installed.formUnion(report.importedIDs)
+      return report
+    }
+    scanner.next = contents([name], size: 5)
+    _ = try await link()
+    await look()
+    XCTAssertEqual(installed, [id])
+    try FileManager.default.removeItem(at: destination)
+    await look()
+    XCTAssertFalse(FileManager.default.fileExists(atPath: destination.path),
+                   "Manual deletion alone must not recreate the wallpaper, even with a stale library scan")
+
+    try Data("second".utf8).write(to: source)
+    scanner.next = contents([name], size: 6)
+    await look()
+    await look()
+    XCTAssertEqual(try Data(contentsOf: destination.appendingPathComponent(name)), Data("second".utf8))
+    XCTAssertEqual(try XCTUnwrap(coordinator.folders.first?.destinations?[id]),
+                   LinkedFolderDestinationIdentity.read(destination))
+  }
+
   func testImportSetupFailureIsReportedInsteadOfTreatedAsBusy() async throws {
     scanner.next = contents(["rain.mp4"])
     let id = try await link()
@@ -219,6 +298,39 @@ final class LinkedFolderCoordinatorTests: XCTestCase {
     await look()
     XCTAssertNotNil(coordinator.status(of: id).failure)
     XCTAssertTrue(installed.isEmpty)
+    duringImport = nil
+    await look()
+    XCTAssertEqual(imported, [["rain.mp4"]], "An ordinary scan must not retry a batch setup error")
+    coordinator.reconcileAll(retryingFailedImports: true)
+    await coordinator.waitForIdle()
+    XCTAssertTrue(installed.contains("local-rain.mp4"))
+    XCTAssertNil(coordinator.status(of: id).failure)
+  }
+
+  func testUnchangedFailedFileRetriesOncePerLibraryRecoveryOrRelaunch() async throws {
+    scanner.next = contents(["rain.mp4"])
+    _ = try await link()
+    var attempts = 0
+    coordinator.importer = { urls, _, _ in
+      attempts += 1
+      var report = WallpaperImportService.Report()
+      for url in urls { report.recordFailure(CocoaError(.fileReadCorruptFile), source: url.lastPathComponent) }
+      return report
+    }
+    await look()
+    await look()
+    XCTAssertEqual(attempts, 1)
+    coordinator.reconcileAll(retryingFailedImports: true)
+    await coordinator.waitForIdle()
+    await look()
+    XCTAssertEqual(attempts, 2)
+
+    try await coordinator.shutdown()
+    configureCoordinator(store: LinkedFolderStore(file: root.appendingPathComponent("LinkedFolders.json")))
+    coordinator.start()
+    await coordinator.waitForIdle()
+    await look()
+    XCTAssertEqual(imported, [["rain.mp4"]])
   }
 
   func testRemovalWaitsForThePanelThenRuns() async throws {
@@ -354,7 +466,7 @@ final class LinkedFolderCoordinatorTests: XCTestCase {
       let due = ids.filter(stillDue().contains)
       removed.append(due)
       installed.subtract(due)
-      return due
+      return .init(retired: due)
     }
     await coordinator.waitForIdle()
     XCTAssertEqual(removed, [[]])

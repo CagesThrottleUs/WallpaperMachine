@@ -29,11 +29,7 @@ struct LinkedFolderScanner: LinkedFolderScanning {
 
     static func scanNow(at folder: URL) -> LinkedFolderScan {
         let files = FileManager.default
-        var isDirectory: ObjCBool = false
-        // A folder moved to the Trash is on its way out, not a folder whose files were deleted.
-        guard !folder.pathComponents.contains(where: { $0 == ".Trash" || $0 == ".Trashes" }),
-              files.fileExists(atPath: folder.path, isDirectory: &isDirectory), isDirectory.boolValue,
-              files.isReadableFile(atPath: folder.path),
+        guard let version = LinkedFolderDirectoryVersion.read(folder),
               let names = try? files.contentsOfDirectory(atPath: folder.path) else { return .unavailable }
 
         var items: [LinkedFolderScan.Item] = []
@@ -65,7 +61,8 @@ struct LinkedFolderScanner: LinkedFolderScanning {
             guard let libraryID = WallpaperImportService.libraryID(forSourceAt: url, isDirectory: isFolder) else { continue }
             items.append(.init(path: name, libraryID: libraryID, stamp: stamp, fileID: values.fileIdentifier))
         }
-        let contents = LinkedFolderScan.Contents(folder: folder, items: items, alsoPresent: present)
+        var contents = LinkedFolderScan.Contents(folder: folder, items: items, alsoPresent: present)
+        contents.directoryVersion = version
         return .contents(contents)
     }
 

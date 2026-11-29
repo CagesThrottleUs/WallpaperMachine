@@ -80,18 +80,118 @@ final class PanelLibraryRemovalTests: PanelTestCase {
   func testMirrorDeletionPreservesAReinstalledWallpaperAndItsMetadata() async throws {
     try await withApplyingPanel { panel, bridge, _ in
       let folder = panel.library.appendingPathComponent("a")
-      let original = try XCTUnwrap(LinkedFolderDestinationIdentity.read(folder))
+      let removal = try linkedRemoval(in: panel)
       try FileManager.default.moveItem(at: folder, to: panel.library.appendingPathComponent("previous-a"))
       try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
       try rememberWallpapers(panel)
       panel.controller.recycleWallpaperFolder = { _ in XCTFail("The reinstall must not be trashed") }
 
-      let retired = try await panel.controller.removeLinkedFolderWallpapers(["a"], destinations: ["a": original]) { ["a"] }
-      XCTAssertEqual(retired, ["a"])
+      let result = await panel.controller.removeLinkedFolderWallpapers(["a"], removal: removal) { ["a"] }
+      XCTAssertEqual(result.retired, ["a"])
       XCTAssertEqual(panel.controller.favoriteIDs, ["a", "b"])
       XCTAssertEqual(panel.playlists.playlist(for: "primary").wallpaperIDs, ["a", "b"])
       XCTAssertTrue(bridge.ejections.isEmpty)
       XCTAssertTrue(FileManager.default.fileExists(atPath: folder.path))
+    }
+  }
+
+  private func linkedRemoval(in panel: PanelFixture, replacements: Bool = false) throws -> LinkedFolderRemoval {
+    let source = panel.root.appendingPathComponent("linked", isDirectory: true)
+    try FileManager.default.createDirectory(at: source, withIntermediateDirectories: true)
+    var link = LinkedFolder(path: source.path, mirrorsDeletions: true)
+    if replacements {
+      try Data().write(to: source.appendingPathComponent("renamed.mp4"))
+      link.record.entries = [.init(path: "renamed.mp4", libraryID: "local-renamed.mp4", stamp: .init(size: 0, modified: 0),
+                                   fileID: nil, owned: true)]
+      link.record.pendingRemovals = ["a", "b"]
+    } else {
+      link.record.entries = ["a", "b"].map {
+        .init(path: "\($0).mp4", libraryID: $0, stamp: .init(size: 0, modified: 0),
+              fileID: nil, owned: true, state: .leaving)
+      }
+    }
+    link.destinations = try Dictionary(uniqueKeysWithValues: ["a", "b"].map {
+      ($0, try XCTUnwrap(LinkedFolderDestinationIdentity.read(panel.library.appendingPathComponent($0))))
+    })
+    guard case .contents(let scan) = LinkedFolderScanner.scanNow(at: source) else { throw Refused() }
+    return LinkedFolderRemoval(link: link, scan: scan)
+  }
+
+  func testAnUnreportedSourceReturnDuringEjectionPreventsTrashAndCleanup() async throws {
+    try await withApplyingPanel { panel, bridge, _ in
+      try rememberWallpapers(panel)
+      let removal = try linkedRemoval(in: panel)
+      var restored = false
+      panel.controller.recycleWallpaperFolder = { _ in XCTFail("Restored source was trashed") }
+      let result = await panel.controller.removeLinkedFolderWallpapers(["a"], removal: removal) {
+        if !restored, !bridge.ejections.isEmpty {
+          restored = FileManager.default.createFile(atPath: removal.folder.appendingPathComponent("a.mp4").path,
+                                                    contents: Data())
+        }
+        return ["a"]
+      }
+      XCTAssertTrue(restored, "the source returned after preflight, before the actual move")
+      XCTAssertEqual(result.retired, [])
+      XCTAssertEqual(bridge.assignments["primary"], "a")
+      XCTAssertEqual(panel.controller.favoriteIDs, ["a", "b"])
+      XCTAssertEqual(panel.playlists.playlist(for: "primary").wallpaperIDs, ["a", "b"])
+    }
+  }
+
+  func testUnavailableFolderAndEvictedSourceNeverAuthorizeTrash() async throws {
+    try await withApplyingPanel { panel, bridge, _ in
+      let removal = try linkedRemoval(in: panel)
+      let files = FileManager.default
+      let placeholder = removal.folder.appendingPathComponent(".a.mp4.icloud")
+      try Data().write(to: placeholder)
+      let evicted = try linkedRemoval(in: panel)
+      panel.controller.recycleWallpaperFolder = { _ in XCTFail("Unavailable source was taken for deleted") }
+      let kept = await panel.controller.removeLinkedFolderWallpapers(["a"], removal: evicted) { ["a"] }
+      XCTAssertEqual(kept.retired, [])
+      try files.removeItem(at: removal.folder)
+      let offline = await panel.controller.removeLinkedFolderWallpapers(["a"], removal: removal) { ["a"] }
+      XCTAssertEqual(offline.retired, [])
+      XCTAssertTrue(bridge.ejections.isEmpty)
+    }
+  }
+
+  func testCleanupRetriesOnlyFailedStoresAndLeavesAReinstallationAlone() async throws {
+    try await withApplyingPanel { panel, _, _ in
+      let files = FileManager.default
+      let removal = try linkedRemoval(in: panel, replacements: true)
+      try rememberWallpapers(panel)
+      let retained = panel.root.appendingPathComponent("UserAssets")
+        .appendingPathComponent(WallpaperPresetStore.retainedDirectoryName)
+      try files.createDirectory(at: retained, withIntermediateDirectories: true)
+      let malformed = retained.appendingPathComponent(UUID().uuidString)
+      try Data().write(to: malformed)
+      var moves: [String] = []
+      panel.controller.recycleWallpaperFolder = { url in
+        try files.moveItem(at: url, to: panel.root.appendingPathComponent("removed-\(url.lastPathComponent)"))
+        moves.append(url.lastPathComponent)
+      }
+      let result = await panel.controller.removeLinkedFolderWallpapers(["a", "b"], removal: removal) { ["a", "b"] }
+      XCTAssertEqual(result.retired, ["a", "b"], "the renamed source isn't a returned departure")
+      XCTAssertNotNil(result.failure, "preset cleanup failed after both moves")
+      XCTAssertEqual(panel.controller.favoriteIDs, [])
+      try files.removeItem(at: malformed)
+      func orphan(_ id: String) throws -> URL {
+        let folder = retained.appendingPathComponent(UUID().uuidString)
+        try files.createDirectory(at: folder, withIntermediateDirectories: false)
+        try Data(id.utf8).write(to: folder.appendingPathComponent(".wallpaper-id"))
+        return folder
+      }
+      let old = try orphan("a"), new = try orphan("b")
+      try files.createDirectory(at: panel.library.appendingPathComponent("b"), withIntermediateDirectories: false)
+      try PanelPreferences.saveFavorites(["a", "b"], in: panel.defaults)
+      await panel.controller.retryLinkedFolderCleanup()
+      XCTAssertFalse(files.fileExists(atPath: old.path), "failed presets cleanup was retried")
+      XCTAssertTrue(files.fileExists(atPath: new.path), "the new install owns its presets")
+      XCTAssertEqual(panel.controller.favoriteIDs, ["a", "b"], "successful stores were not retried")
+      try files.removeItem(at: panel.library.appendingPathComponent("b"))
+      await panel.controller.retryLinkedFolderCleanup()
+      XCTAssertTrue(files.fileExists(atPath: new.path), "seeing the reinstall retired the old receipt")
+      XCTAssertEqual(moves, ["a", "b"])
     }
   }
 

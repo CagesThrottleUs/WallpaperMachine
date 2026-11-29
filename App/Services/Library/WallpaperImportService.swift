@@ -36,12 +36,18 @@ actor WallpaperImportService {
         /// The part of `importedIDs` that took the place of an installed project. Wallpaper options,
         /// user files and collections are keyed by id, so they stay with the new files.
         var replacedIDs: [String] = []
-        var failures: [String] = []
+        private(set) var failures: [String] = []
+        private(set) var failedSources: Set<String> = []
         var cancelled = false
         /// Folders whose name is not a Workshop id but whose manifest names the item they are
         /// a copy of: folder name to item id. They are filed under that id.
         var recognizedWorkshopIDs: [String: String] = [:]
         var linkedDestinations: [String: LinkedFolderDestinationIdentity] = [:]
+
+        mutating func recordFailure(_ error: Error, source: String) {
+            failedSources.insert(source)
+            failures.append("\(source): \(error.localizedDescription)")
+        }
     }
 
     struct LinkedImport: Sendable {
@@ -157,14 +163,14 @@ actor WallpaperImportService {
                     } catch is CancellationError {
                         throw CancellationError()
                     } catch {
-                        report.failures.append("\(name): \(error.localizedDescription)")
+                        report.recordFailure(error, source: name)
                     }
                 }
             } catch is CancellationError {
                 report.cancelled = true
                 break
             } catch {
-                report.failures.append("\(source.lastPathComponent): \(error.localizedDescription)")
+                report.recordFailure(error, source: source.lastPathComponent)
             }
         }
         return report
@@ -250,9 +256,6 @@ actor WallpaperImportService {
             case .replace:
                 replacing = true
             }
-        } else if authorized != nil {
-            report.skipped.append(name)
-            return
         }
 
         let built = staging.appendingPathComponent(UUID().uuidString, isDirectory: true)

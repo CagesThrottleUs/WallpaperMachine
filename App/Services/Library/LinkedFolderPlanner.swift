@@ -13,7 +13,7 @@ enum LinkedFolderPlanner {
         var held: [String] = []
         /// The record after this look, before any import or removal ran.
         var record: LinkedFolderRecord
-        /// A file is new or still changing: look again shortly.
+        /// A file is settling or waiting for a competing import's outcome: look again shortly.
         var needsRecheck = false
         var isUnavailable = false
     }
@@ -33,6 +33,10 @@ enum LinkedFolderPlanner {
         var plan = Plan(record: record)
         var next = record
         let items = Dictionary(contents.items.map { ($0.path, $0) }, uniquingKeysWith: { first, _ in first })
+        var pathsByFileID: [UInt64: [String]] = [:]
+        for item in contents.items.reversed() {
+            if let id = item.fileID { pathsByFileID[id, default: []].append(item.path) }
+        }
         // The library may be on a volume that ignores case, where `Rain.mp4` lands on `rain.mp4`.
         let installedKeys = Set(installed.map { $0.lowercased() })
 
@@ -46,7 +50,7 @@ enum LinkedFolderPlanner {
             if contents.present.contains(entry.path),
                !(entry.fileID.map { mine in
                    items[entry.path]?.fileID.map { $0 != mine } == true
-                       && contents.items.contains { $0.fileID == mine && $0.path != entry.path }
+                       && pathsByFileID[mine] != nil
                } ?? false) {
                 kept.append(entry)
             } else {
@@ -56,21 +60,22 @@ enum LinkedFolderPlanner {
 
         // A file that left under one name and is here under another is the same file renamed.
         var known = Set(kept.map(\.path))
-        var unmatched = contents.items.filter { !known.contains($0.path) }
         var departed: [LinkedFolderRecord.Entry] = []
-        for entry in gone {
-            if let fileID = entry.fileID, let index = unmatched.firstIndex(where: { $0.fileID == fileID }) {
-                var renamed = entry
-                renamed.path = unmatched.remove(at: index).path
-                kept.append(renamed)
-                known.insert(renamed.path)
-            } else {
-                departed.append(entry)
+        matchRenames: for var entry in gone {
+            if let id = entry.fileID {
+                while let path = pathsByFileID[id]?.popLast() {
+                    guard known.insert(path).inserted else { continue }
+                    entry.path = path
+                    kept.append(entry)
+                    continue matchRenames
+                }
             }
+            departed.append(entry)
         }
 
         var entries: [LinkedFolderRecord.Entry] = []
         var claimed = Set(kept.map { $0.libraryID.lowercased() })
+        var reserved = Set<String>()
         for var entry in kept {
             guard let item = items[entry.path] else {
                 // Here but unreadable, or evicted by iCloud Drive: still the folder's, never removed.
@@ -98,21 +103,25 @@ enum LinkedFolderPlanner {
                 // Renamed and changed onto an id another wallpaper has (on a case-sensitive volume,
                 // also one that differs only in case): never imported over it.
                 next.pending[item.path] = nil
+            } else if reserved.contains(item.libraryID.lowercased()) {
+                plan.needsRecheck = true
             } else if settled(item, in: &next, plan: &plan) {
                 plan.imports.append(item)
-                claimed.insert(item.libraryID.lowercased())
+                reserved.insert(item.libraryID.lowercased())
             }
             entries.append(entry)
         }
 
-        // Ids of new files scheduled for import in this look.
-        var reserved = Set<String>()
-        for item in unmatched {
+        for item in contents.items where !known.contains(item.path) {
             let key = item.libraryID.lowercased()
+            if reserved.contains(key) {
+                plan.needsRecheck = true
+                continue
+            }
             // A wallpaper of the same id only in case that is installed separately (a case-sensitive
             // volume) is somebody else's: the returning file never reclaims through it.
             let reclaimable = { (id: String) in id == item.libraryID || !installed.contains(item.libraryID) }
-            if !reserved.contains(key), let index = next.pendingRemovals.firstIndex(where: { $0.lowercased() == key }),
+            if let index = next.pendingRemovals.firstIndex(where: { $0.lowercased() == key }),
                installed.contains(next.pendingRemovals[index]), reclaimable(next.pendingRemovals[index]) {
                 // Back before its wallpaper was removed: it stays, and is imported over it once
                 // settled, since its contents may differ from what the library holds.
@@ -120,7 +129,7 @@ enum LinkedFolderPlanner {
                 entries.append(.init(path: item.path, libraryID: id, stamp: unknownStamp, fileID: item.fileID, owned: true))
                 claimed.insert(key)
                 plan.needsRecheck = true
-            } else if !reserved.contains(key), let index = next.heldRemovals.firstIndex(where: { $0.lowercased() == key }),
+            } else if let index = next.heldRemovals.firstIndex(where: { $0.lowercased() == key }),
                       installed.contains(next.heldRemovals[index]), reclaimable(next.heldRemovals[index]) {
                 // Back while its removal was held: it stays, is no longer asked about, and is
                 // imported over it once settled.
@@ -128,10 +137,6 @@ enum LinkedFolderPlanner {
                 entries.append(.init(path: item.path, libraryID: id, stamp: unknownStamp, fileID: item.fileID, owned: true))
                 claimed.insert(key)
                 plan.needsRecheck = true
-            } else if reserved.contains(key) {
-                // Another new file of this id is being imported in this look: this one is looked at
-                // again next time, recorded as nobody's only once that import has landed.
-                continue
             } else if installedKeys.contains(key) || claimed.contains(key) {
                 // Somebody else's item of the same id: recorded, never replaced or removed.
                 entries.append(.init(path: item.path, libraryID: item.libraryID, stamp: item.stamp,
@@ -239,7 +244,7 @@ enum LinkedFolderPlanner {
     /// What an import report says became of `item`: the id it has in the library (identical
     /// content already there counts), a failure, or not reached by a cancelled import.
     static func outcome(of item: LinkedFolderScan.Item, in report: WallpaperImportService.Report) -> Outcome {
-        if report.failures.contains(where: { $0.hasPrefix(item.path + ": ") }) { return .failed }
+        if report.failedSources.contains(item.path) { return .failed }
         let id = report.recognizedWorkshopIDs[item.path] ?? item.libraryID
         if report.importedIDs.contains(id) || report.skipped.contains(item.path) { return .imported(id) }
         return report.cancelled ? .notReached : .failed

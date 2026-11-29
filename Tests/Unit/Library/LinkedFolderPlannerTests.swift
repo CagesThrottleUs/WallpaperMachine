@@ -150,6 +150,7 @@ final class LinkedFolderPlannerTests: XCTestCase {
     record = plan(record, scan([upper, lower]), mirror: false, installed: []).record
     let settled = plan(record, scan([upper, lower]), mirror: false, installed: [])
     XCTAssertEqual(settled.imports, [upper])
+    XCTAssertTrue(settled.needsRecheck)
     XCTAssertFalse(settled.record.entries.contains { $0.path == "rain.mp4" }, "not given up on yet")
 
     // The first fails: the second is still imported.
@@ -158,6 +159,63 @@ final class LinkedFolderPlannerTests: XCTestCase {
     var next = plan(failed, scan([upper, lower]), mirror: false, installed: [])
     if next.imports.isEmpty { next = plan(next.record, scan([upper, lower]), mirror: false, installed: []) }
     XCTAssertEqual(next.imports, [lower])
+  }
+
+  func testNewCandidateGetsARetryWhenAChangedFileReservedItsTargetAndFailed() {
+    let old = item("old.mp4", fileID: 7)
+    let changed = item("Rain.mp4", size: 200, fileID: 7), new = item("rain.mp4", fileID: 8)
+    let contents = scan([changed, new])
+    let installed: Set<String> = [old.libraryID]
+    let first = plan(LinkedFolderRecord(entries: [entry(old)]), contents, installed: installed)
+    let settled = plan(first.record, contents, installed: installed)
+    XCTAssertEqual(settled.imports, [changed])
+    XCTAssertTrue(settled.needsRecheck)
+    var failed = settled.record
+    LinkedFolderPlanner.recordImport(changed, importedID: nil, owned: false, mirrorsDeletions: false,
+                                     installedBefore: installed, in: &failed)
+    XCTAssertEqual(plan(failed, contents, installed: installed).imports, [new])
+
+    var succeeded = settled.record
+    LinkedFolderPlanner.recordImport(changed, importedID: changed.libraryID, owned: true, mirrorsDeletions: false,
+                                     installedBefore: installed, in: &succeeded)
+    let after = plan(succeeded, contents, installed: installed.union([changed.libraryID]))
+    XCTAssertEqual(after.imports, [])
+    XCTAssertFalse(after.needsRecheck)
+    XCTAssertEqual(after.record.entries.first { $0.path == new.path }?.owned, false)
+  }
+
+  func testTwoChangedFilesReserveTheirSharedTargetOneAtATime() {
+    let a = item("a.mp4", fileID: 7), b = item("b.mp4", fileID: 8)
+    let first = item("Rain.mp4", size: 200, fileID: 7), second = item("rain.mp4", size: 200, fileID: 8)
+    let contents = scan([first, second])
+    let installed: Set<String> = [a.libraryID, b.libraryID]
+    let changing = plan(LinkedFolderRecord(entries: [entry(a), entry(b)]), contents, installed: installed)
+    let settled = plan(changing.record, contents, installed: installed)
+    XCTAssertEqual(settled.imports, [first])
+    XCTAssertTrue(settled.needsRecheck)
+    var failed = settled.record
+    LinkedFolderPlanner.recordImport(first, importedID: nil, owned: false, mirrorsDeletions: false,
+                                     installedBefore: installed, in: &failed)
+    XCTAssertEqual(plan(failed, contents, installed: installed).imports, [second])
+
+    var succeeded = settled.record
+    LinkedFolderPlanner.recordImport(first, importedID: first.libraryID, owned: true, mirrorsDeletions: false,
+                                     installedBefore: installed, in: &succeeded)
+    let after = plan(succeeded, contents, installed: installed.union([first.libraryID]))
+    XCTAssertEqual(after.imports, [])
+    XCTAssertFalse(after.needsRecheck)
+    XCTAssertEqual(after.record.entries.first { $0.path == second.path }?.libraryID, b.libraryID)
+  }
+
+  func testRenamesWithSharedFileIDsPreservePresentPathsAndMatchEachNewNameOnce() {
+    let originals = ["a", "b", "c"].map { item($0 + ".mp4", fileID: 7) }
+    let renamed = ["x", "y"].map { item($0 + ".mp4", fileID: 7) }
+    let result = plan(LinkedFolderRecord(entries: originals.map { entry($0) }), scan([originals[1]] + renamed),
+                      mirror: true, installed: Set(originals.map(\.libraryID)))
+    XCTAssertEqual(result.imports, [])
+    XCTAssertEqual(result.removals, [])
+    XCTAssertEqual(result.record.entries.map(\.path), ["b.mp4", "x.mp4", "y.mp4"])
+    XCTAssertEqual(result.record.entries.map(\.libraryID), [originals[1].libraryID, originals[0].libraryID, originals[2].libraryID])
   }
 
   /// Two files that swap names keep their own wallpapers: each is matched by its file id, not by
@@ -392,9 +450,11 @@ final class LinkedFolderPlannerTests: XCTestCase {
     XCTAssertEqual(LinkedFolderPlanner.outcome(of: rain, in: report), .imported(rain.libraryID))
 
     let failed = item("bad.mp4")
-    report.failures = ["bad.mp4: unreadable"]
+    report.recordFailure(CocoaError(.fileReadNoPermission), source: failed.path)
     XCTAssertEqual(LinkedFolderPlanner.outcome(of: failed, in: report), .failed)
-    report.failures = ["Ocean: source changed"]
+    report.recordFailure(CocoaError(.fileReadNoPermission), source: "Ocean: Remix")
+    XCTAssertEqual(LinkedFolderPlanner.outcome(of: project, in: report), .imported("123456"))
+    report.recordFailure(CocoaError(.fileReadNoPermission), source: project.path)
     XCTAssertEqual(LinkedFolderPlanner.outcome(of: project, in: report), .failed)
 
     var cancelled = WallpaperImportService.Report()

@@ -59,9 +59,11 @@ placeholder): a recorded file is taken for deleted only when its name is gone.
   modification time, so a file still being copied is not imported half-written. The import
   goes through `LibraryImportStore` with **Replace if changed**, shows as any import does in
   the toolbar, and its ids follow the import's rules (`local-<name>`, `image-<name>`, a
-  project's folder name or recognized Workshop id). A file whose import failed is not tried
-  again until it changes. While another import runs, the link waits for it. If the library
-  itself cannot be written, the error appears in Settings; the link does not poll a failing disk.
+  project's folder name or recognized Workshop id). A file whose import failed is retried
+  when it changes, on the next launch, or after the library drive reconnects. Ordinary watcher
+  events do not repeatedly import an unchanged invalid file. While another import runs, the
+  link waits for it. If the library itself cannot be written, the error appears in Settings;
+  the link does not poll a failing disk.
 - **A renamed file** (the same file id under another name) keeps its wallpaper, favorites and
   playlist entries. A file renamed and changed is imported under its new name's id; with
   Mirror deletions on, the item under the old name is removed in the same look. A rename onto
@@ -76,6 +78,11 @@ placeholder): a recorded file is taken for deleted only when its name is gone.
   destination, even one the library scan did not recognize. Before replacing or trashing a
   copy, the app checks its identity again. If you delete a wallpaper and hand-import a new
   one under the same name, that new copy, its favorites and its playlists are left alone.
+  If you delete only the library copy, it stays deleted until the source changes; the next
+  edit imports it again without overwriting anything that appeared in the meantime.
+  Moving the library through Settings keeps the link to directories the move copied and
+  verified. A hand-installed replacement does not acquire ownership just because it moved
+  with the library.
   An already installed Workshop item, hand import or another link's copy is left alone. Ids are
   compared without case throughout: a file renamed only in case keeps its wallpaper, and on a
   case-sensitive library volume a file whose name differs only in case from an installed
@@ -86,14 +93,17 @@ wallpapers. Renamed and changed files that replace many of a link's wallpapers a
 for **Move to Trash** or **Keep** like departed files, and a file back under a name whose
 wallpaper was about to be replaced keeps that wallpaper and is imported over it once settled.
 A removal waits whenever the watcher reported a change to the folder since the look that
-decided it, or another look is queued; the next look decides again. The watcher collects a
-burst of changes for a quarter of a second first, so a file put back within that moment of a
-removal starting may come back as a new import rather than keep its wallpaper. On a
+decided it, or another look is queued; the next look decides again. Just before each move to
+Trash, the app also checks the source folder itself: it must still be readable and unchanged
+since the scan, and a departed file and its iCloud placeholder must both still be absent.
+This protects a file put back before the watcher delivers its event. A renamed and edited
+file can still replace its old wallpaper: the new name is expected to be present. On a
 case-sensitive library volume a wallpaper whose id differs only in case is never reclaimed,
 replaced or removed by a link. A record that could not be read is read again at the next edit.
 
-Quitting waits for the link records still being saved, so an import that finished just before
-the quit is still known to be the link's at the next launch.
+If an import finishes but its ownership record cannot be saved, Settings shows the error.
+The next scan retries the save without importing the file again. Quitting waits for outstanding
+writes and retries a failed save before reporting whether the records made it to disk.
 
 The removal clears data the panel owns, so it runs while the control panel is open; removals
 found while it is closed wait in the record and run when it opens. A file whose wallpaper is
@@ -102,6 +112,12 @@ its name or renamed, the removal is called off and a changed file is imported. J
 anything moves, in its turn in the command queue, the removal asks the link again what is
 still due, so an unlink or Mirror deletions turned off meanwhile removes nothing; turning it off
 keeps every wallpaper still due. A batch cut at the panel's limit (4,096) goes on at once.
+
+Once a copy moves to Trash, a failed metadata write never sends it through Trash again.
+The panel remembers which cleanup is outstanding in local preferences, independently of
+whether the folder stays linked. Opening the panel, a folder change, a wake or a disk mount
+gives that cleanup another turn; it does not poll. If a new item occupies the managed path
+before the retry, the pending cleanup is dropped without touching the new item's metadata.
 
 ## Safety
 

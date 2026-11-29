@@ -475,8 +475,11 @@ final class PanelController {
     }
     // Removing a wallpaper whose file left a linked folder forgets it as Delete does, which
     // needs the panel: removals found while it was closed run now.
-    linkedFolders.remover = { [weak self] ids, destinations, stillDue in
-      try await self?.removeLinkedFolderWallpapers(ids, destinations: destinations, stillDue: stillDue) ?? []
+    linkedFolders.remover = { [weak self] ids, removal, stillDue in
+      await self?.removeLinkedFolderWallpapers(ids, removal: removal, stillDue: stillDue) ?? .init()
+    }
+    linkedFolders.retryRemovalCleanup = { [weak self] in
+      await self?.retryLinkedFolderCleanup()
     }
     refreshVisibilityGatedWork()
   }
@@ -497,6 +500,7 @@ final class PanelController {
     storageMetricsTask = nil
     storageHealthModel?.cancelScan()
     linkedFolders.remover = nil
+    linkedFolders.retryRemovalCleanup = nil
     if let favoritesObserver { NotificationCenter.default.removeObserver(favoritesObserver) }
     favoritesObserver = nil
     if let userShortcutsObserver { NotificationCenter.default.removeObserver(userShortcutsObserver) }

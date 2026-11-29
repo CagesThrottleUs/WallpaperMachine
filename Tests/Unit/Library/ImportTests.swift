@@ -121,6 +121,7 @@ final class ImportTests: XCTestCase {
         XCTAssertTrue(report.importedIDs.isEmpty)
         XCTAssertTrue(report.linkedDestinations.isEmpty)
         XCTAssertEqual(report.failures.count, 1)
+        XCTAssertEqual(report.failedSources, ["Ocean"])
         XCTAssertEqual(LinkedFolderDestinationIdentity.read(installed), identity)
     }
 
@@ -167,23 +168,23 @@ final class ImportTests: XCTestCase {
     func testShutdownDeliversLinkedCopyIdentityWhileRendererRefreshIsSuspended() async throws {
         let source = try project("Ocean")
         let store = LibraryImportStore(importer: importer, library: library)
-        let settling = expectation(description: "Renderer refresh started")
-        let returned = expectation(description: "Linked import received the published directory")
-        var finishRefresh: CheckedContinuation<Void, Never>?
-        store.refreshLibrary = {
-            await withCheckedContinuation { continuation in
-                finishRefresh = continuation
-                settling.fulfill()
-            }
-        }
+        let gate = Gate()
+        defer { gate.open() }
+        store.refreshLibrary = { await gate.pass() }
+        var received = false
         let waiting = Task {
-            defer { returned.fulfill() }
+            defer { received = true }
             return try await store.importAndWait([source], replacingOwned: [:], expectedIDs: ["Ocean": "Ocean"])
         }
-        await fulfillment(of: [settling], timeout: 5)
-        await store.shutdown()
-        await fulfillment(of: [returned], timeout: 5)
-        finishRefresh?.resume()
+        let settling = try await eventually { gate.isClosedOnSomeone }
+        XCTAssertTrue(settling, "the import never reached the rescan")
+        var stopped = false
+        Task {
+            await store.shutdown()
+            stopped = true
+        }
+        let completed = try await eventually { stopped && received }
+        guard completed else { return XCTFail("shutdown or the linked import waited for the rescan") }
         let report = try await waiting.value
         XCTAssertEqual(try XCTUnwrap(report.linkedDestinations["Ocean"]), LinkedFolderDestinationIdentity.read(library.appendingPathComponent("Ocean")))
     }

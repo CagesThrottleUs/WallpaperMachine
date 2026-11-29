@@ -25,6 +25,7 @@ final class LinkedFolderCoordinator {
 
     private(set) var folders: [LinkedFolder] = []
     private(set) var statuses: [UUID: Status] = [:]
+    private var recordSaveFailure: String?
 
     /// The ids installed in the library, or nil while it has not been read. Set by the app.
     @ObservationIgnored var installedIDs: (@MainActor () -> Set<String>?)?
@@ -35,7 +36,8 @@ final class LinkedFolderCoordinator {
     /// ids it removed. Set by an open panel, nil while none is. Just before it removes anything,
     /// in its turn in the command queue, it asks the second argument which of the ids are still
     /// due, so an unlink or Mirror deletions turned off meanwhile removes nothing.
-    @ObservationIgnored var remover: (@MainActor ([String], [String: LinkedFolderDestinationIdentity], @escaping @MainActor () -> Set<String>) async throws -> [String])? {
+    typealias Remover = @MainActor ([String], LinkedFolderRemoval, @escaping @MainActor () -> Set<String>) async -> LinkedFolderRemovalResult
+    @ObservationIgnored var remover: Remover? {
         didSet {
             // Removals found while no panel was open run now; a folder missing earlier is looked for.
             if remover != nil, folders.contains(where: { $0.record.entries.contains { $0.state == .leaving }
@@ -45,6 +47,10 @@ final class LinkedFolderCoordinator {
         }
     }
 
+    @ObservationIgnored var retryRemovalCleanup: (@MainActor () async -> Void)? {
+        didSet { if retryRemovalCleanup != nil { scheduleRemovalCleanup() } }
+    }
+    @ObservationIgnored private var cleanupRequested = false
     @ObservationIgnored private let store: any LinkedFolderStoring
     @ObservationIgnored private let scanner: any LinkedFolderScanning
     @ObservationIgnored private let watch: @MainActor (URL, @escaping @MainActor () -> Void) -> (any DirectoryWatching)?
@@ -60,6 +66,8 @@ final class LinkedFolderCoordinator {
     @ObservationIgnored private var rechecks: [UUID: Task<Void, Never>] = [:]
     @ObservationIgnored private var observers: [NSObjectProtocol] = []
     @ObservationIgnored private var saving: Task<Void, Error>?
+    @ObservationIgnored private var queuedSaves = 0
+    @ObservationIgnored private var retryFailedImports = Set<UUID>()
     @ObservationIgnored private var pendingEdits: [UUID: Int] = [:]
     /// Changes the watcher reported for each folder, so a removal waiting for its turn can tell
     /// that the folder changed meanwhile.
@@ -100,7 +108,7 @@ final class LinkedFolderCoordinator {
                 MainActor.assumeIsolated { self?.reconcileAll() }
             })
         }
-        reconcileAll()
+        reconcileAll(retryingFailedImports: true)
     }
 
     func stop() {
@@ -115,23 +123,33 @@ final class LinkedFolderCoordinator {
         // The running look ends at its next step and clears `worker` itself, so a start that
         // comes first finds it still draining instead of starting a second one.
         dirty = []
+        cleanupRequested = false
+        retryFailedImports.removeAll()
     }
 
     /// Stops following the folders and waits for the link records still being saved, so a quit
     /// never leaves an imported wallpaper without the record that says the link owns it.
-    func shutdown() async {
+    func shutdown() async throws {
         stop()
         await worker?.value
-        _ = try? await saving?.value
+        _ = await saving?.result
+        if recordSaveFailure != nil { try await enqueueSave().value }
     }
 
     /// Looks at every linked folder: at launch, after wake, when a disk mounts or the library's
     /// drive comes back.
-    func reconcileAll() {
+    func reconcileAll(retryingFailedImports: Bool = false) {
+        guard isStarted else { return }
+        if retryingFailedImports { retryFailedImports.formUnion(folders.map(\.id)) }
+        scheduleRemovalCleanup()
         for folder in folders { schedule(folder.id) }
     }
 
-    func status(of id: UUID) -> Status { statuses[id] ?? Status() }
+    func status(of id: UUID) -> Status {
+        var status = statuses[id] ?? Status()
+        if let recordSaveFailure { status.failure = recordSaveFailure }
+        return status
+    }
 
     /// Returns once no look is running or queued; rechecks still waiting for their delay are not
     /// waited for. For tests, which drive the looks themselves.
@@ -168,6 +186,7 @@ final class LinkedFolderCoordinator {
         try await transact(holdingRemovalsFor: id) { $0.removeAll { $0.id == id } }
         stopWatching(id)
         statuses[id] = nil
+        retryFailedImports.remove(id)
         rechecks.removeValue(forKey: id)?.cancel()
     }
 
@@ -202,15 +221,31 @@ final class LinkedFolderCoordinator {
 
     private func schedule(_ id: UUID) {
         guard isStarted, !dirty.contains(id) else { return }
+        if recordSaveFailure != nil, queuedSaves == 0 { _ = enqueueSave() }
         dirty.append(id)
+        startWorker()
+    }
+
+    private func scheduleRemovalCleanup() {
+        guard isStarted, retryRemovalCleanup != nil else { return }
+        cleanupRequested = true
+        startWorker()
+    }
+
+    private func startWorker() {
         guard worker == nil else { return }
         worker = Task { [weak self] in await self?.drain() }
     }
 
     /// One folder at a time, so two looks never import the same file twice.
     private func drain() async {
-        while isStarted, !dirty.isEmpty {
-            await reconcile(dirty.removeFirst())
+        while isStarted {
+            if cleanupRequested {
+                cleanupRequested = false
+                if installedIDs?() != nil { await retryRemovalCleanup?() }
+            } else if !dirty.isEmpty {
+                await reconcile(dirty.removeFirst())
+            } else { break }
         }
         worker = nil
     }
@@ -228,9 +263,14 @@ final class LinkedFolderCoordinator {
         // Read after the scan and with no wait before the import starts, so a file another import
         // put in the library meanwhile is seen as somebody else's, never claimed by this link.
         guard isStarted, let current = folders.first(where: { $0.id == id }), let installed = installedIDs?() else { return }
-        let plan = LinkedFolderPlanner.plan(record: current.record, scan: scan,
+        var record = current.record
+        if case .contents = scan, retryFailedImports.remove(id) != nil {
+            record.pending.merge(record.failed) { pending, _ in pending }
+            record.failed.removeAll()
+        }
+        let plan = LinkedFolderPlanner.plan(record: record, scan: scan,
                                             mirrorsDeletions: current.mirrorsDeletions, installed: installed)
-        var status = self.status(of: id)
+        var status = statuses[id] ?? Status()
         status.isUnavailable = plan.isUnavailable
         status.held = plan.held
         statuses[id] = status
@@ -249,7 +289,7 @@ final class LinkedFolderCoordinator {
         }
         startWatching(id, at: contents.folder)
         if !plan.imports.isEmpty { await runImports(plan.imports, from: contents.folder, installedBefore: installed, for: id) }
-        await runRemovals(for: id, unchangedSince: changesAtScan)
+        await runRemovals(for: id, scan: contents, unchangedSince: changesAtScan)
         if plan.needsRecheck { recheck(id) }
     }
 
@@ -270,6 +310,12 @@ final class LinkedFolderCoordinator {
         } catch is LibraryImportStore.Busy {
             return recheck(id)
         } catch {
+            commit(id) { link in
+                for item in items {
+                    LinkedFolderPlanner.recordImport(item, importedID: nil, owned: false,
+                        mirrorsDeletions: link.mirrorsDeletions, installedBefore: installedBefore, in: &link.record)
+                }
+            }
             statuses[id]?.failure = error.localizedDescription
             AppLog.warn("linked folders: import failed: \(error.localizedDescription)")
             return
@@ -318,7 +364,7 @@ final class LinkedFolderCoordinator {
 
     /// Removes what the link has due after any import of this look, so the item a renamed and
     /// changed file replaced goes in the same look.
-    private func runRemovals(for id: UUID, unchangedSince changesAtScan: UInt64) async {
+    private func runRemovals(for id: UUID, scan: LinkedFolderScan.Contents, unchangedSince changesAtScan: UInt64) async {
         // The folder changed since the scan this look is from (a file may be back): the look the
         // change scheduled scans again before anything is removed.
         let changed = { [weak self] in
@@ -333,23 +379,22 @@ final class LinkedFolderCoordinator {
             return
         }
         // The same while the removal waits for its turn in the panel's queue.
-        do {
-            let authorized = Set(due)
-            let removed = Set(try await remover(due, link.destinations ?? [:]) { [weak self] in
-                guard let self, self.isStarted, self.pendingEdits[id] == nil, self.remover != nil, !changed(),
-                      self.folders.first(where: { $0.id == id })?.mirrorsDeletions == true else { return [] }
-                return authorized
-            })
-            commit(id) { link in
-                LinkedFolderPlanner.recordRemoved(removed, in: &link.record)
-                for id in removed { link.destinations?[id] = nil }
-            }
-            // A batch cut at the panel's limit goes on; one that moved nothing waits for a look.
-            if !removed.isEmpty, !dueRemovals(id).isEmpty { schedule(id) }
-            if !removed.isEmpty { AppLog.info("linked folders: removed \(removed.count) wallpaper(s) whose files left the folder") }
-        } catch {
-            statuses[id]?.failure = error.localizedDescription
-            AppLog.warn("linked folders: removal failed: \(error.localizedDescription)")
+        let authorized = Set(due)
+        let result = await remover(due, LinkedFolderRemoval(link: link, scan: scan)) { [weak self] in
+            guard let self, self.isStarted, self.pendingEdits[id] == nil, self.remover != nil, !changed(),
+                  self.folders.first(where: { $0.id == id })?.mirrorsDeletions == true else { return [] }
+            return authorized
+        }
+        let removed = Set(result.retired)
+        commit(id) { link in
+            LinkedFolderPlanner.recordRemoved(removed, in: &link.record)
+            for id in removed { link.destinations?[id] = nil }
+        }
+        if !removed.isEmpty, !dueRemovals(id).isEmpty { schedule(id) }
+        if !removed.isEmpty { AppLog.info("linked folders: retired \(removed.count) linked wallpaper(s)") }
+        if let failure = result.failure {
+            statuses[id]?.failure = failure
+            AppLog.warn("linked folders: removal failed: \(failure)")
         }
     }
 
@@ -372,6 +417,7 @@ final class LinkedFolderCoordinator {
         guard let watcher = watch(folder, { [weak self] in
             guard let self else { return }
             self.changes[id, default: 0] &+= 1
+            self.scheduleRemovalCleanup()
             self.schedule(id)
         }) else { return }
         watchers[id] = watcher
@@ -451,20 +497,30 @@ final class LinkedFolderCoordinator {
         guard folder != folders[index] else { return }
         folders[index] = folder
         guard loadFailure == nil else { return }
-        let write = enqueueSave()
-        Task { do { try await write.value } catch { AppLog.warn("linked folders: could not save: \(error.localizedDescription)") } }
+        _ = enqueueSave()
     }
 
     /// Takes each snapshot in its turn, after earlier edits have both saved and updated the model.
     private func enqueueSave(_ change: (@MainActor (inout [LinkedFolder]) throws -> Void)? = nil) -> Task<Void, Error> {
         let previous = saving
+        queuedSaves += 1
         let write = Task { [self] in
+            defer { queuedSaves -= 1 }
             _ = try? await previous?.value
             var snapshot = folders
             try change?(&snapshot)
-            try await Task.detached(priority: .utility) { [store, snapshot] in
-                try await store.save(snapshot)
-            }.value
+            do {
+                try await Task.detached(priority: .utility) { [store, snapshot] in
+                    try await store.save(snapshot)
+                }.value
+                recordSaveFailure = nil
+            } catch {
+                if change == nil || recordSaveFailure != nil {
+                    recordSaveFailure = error.localizedDescription
+                    AppLog.error("linked folders: could not save \(store.file.lastPathComponent): \(error.localizedDescription)")
+                }
+                throw error
+            }
             try change?(&folders)
         }
         saving = write

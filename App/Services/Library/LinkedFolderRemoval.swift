@@ -1,0 +1,93 @@
+import Darwin
+import Foundation
+
+struct LinkedFolderDirectoryVersion: Equatable, Sendable {
+    let device: dev_t
+    let inode: ino_t
+    let changeSeconds: Int
+    let changeNanoseconds: Int
+    let modificationSeconds: Int
+    let modificationNanoseconds: Int
+
+    static func read(_ url: URL) -> Self? {
+        var info = stat()
+        guard !url.pathComponents.contains(where: { $0 == ".Trash" || $0 == ".Trashes" }),
+              lstat(url.path, &info) == 0, info.st_mode & S_IFMT == S_IFDIR,
+              access(url.path, R_OK | X_OK) == 0,
+              let values = try? url.resourceValues(forKeys: [.ubiquitousItemDownloadingStatusKey]),
+              values.ubiquitousItemDownloadingStatus != .notDownloaded else { return nil }
+        return Self(device: info.st_dev, inode: info.st_ino, changeSeconds: info.st_ctimespec.tv_sec,
+                    changeNanoseconds: info.st_ctimespec.tv_nsec, modificationSeconds: info.st_mtimespec.tv_sec,
+                    modificationNanoseconds: info.st_mtimespec.tv_nsec)
+    }
+}
+
+struct LinkedFolderRemoval: Sendable {
+    let folder: URL
+    let directoryVersion: LinkedFolderDirectoryVersion?
+    let departures: [String: [String]]
+    let destinations: [String: LinkedFolderDestinationIdentity]
+
+    init(link: LinkedFolder, scan: LinkedFolderScan.Contents) {
+        folder = scan.folder
+        directoryVersion = scan.directoryVersion
+        departures = Dictionary(grouping: link.record.entries.filter { $0.owned && $0.state == .leaving },
+                                by: \.libraryID).mapValues { $0.map(\.path) }
+        destinations = link.destinations ?? [:]
+    }
+
+    func sourceStillAllowsTrash(_ id: String) -> Bool {
+        guard let directoryVersion, LinkedFolderDirectoryVersion.read(folder) == directoryVersion else { return false }
+        return departedNamesAreAbsent(id)
+    }
+
+    func departedNamesAreAbsent(_ id: String) -> Bool {
+        return (departures[id] ?? []).allSatisfy { name in
+            guard !name.isEmpty, !name.contains("/"), name != ".", name != ".." else { return false }
+            return Self.isAbsent(folder.appendingPathComponent(name)) == true
+                && Self.isAbsent(folder.appendingPathComponent(".\(name).icloud")) == true
+        }
+    }
+
+    static func isAbsent(_ url: URL) -> Bool? {
+        var info = stat()
+        if lstat(url.path, &info) == 0 { return false }
+        return errno == ENOENT ? true : nil
+    }
+}
+
+actor LinkedFolderRemovalPreflight {
+    func check(_ ids: [String], removal: LinkedFolderRemoval, library: URL) -> (due: [String], retired: [String]) {
+        var due: [String] = []
+        var retired: [String] = []
+        guard let version = removal.directoryVersion, LinkedFolderDirectoryVersion.read(removal.folder) == version
+        else { return ([], []) }
+        for id in ids {
+            guard removal.departedNamesAreAbsent(id) else { continue }
+            guard let expected = removal.destinations[id] else { retired.append(id); continue }
+            guard let actual = LinkedFolderDestinationIdentity.read(library.appendingPathComponent(id)) else { continue }
+            if actual == expected { due.append(id) } else { retired.append(id) }
+        }
+        return (due, retired)
+    }
+
+    func cleanupCandidates(_ ids: Set<String>, library: URL) -> (version: LinkedFolderDirectoryVersion?, absent: Set<String>, occupied: Set<String>) {
+        guard let version = LinkedFolderDirectoryVersion.read(library) else { return (nil, [], []) }
+        var absent = Set<String>()
+        var occupied = Set<String>()
+        for id in ids {
+            guard !id.isEmpty, !id.contains("/"), !id.contains("\\"), id != ".", id != ".." else { occupied.insert(id); continue }
+            switch LinkedFolderRemoval.isAbsent(library.appendingPathComponent(id)) {
+            case true: absent.insert(id)
+            case false: occupied.insert(id)
+            default: break
+            }
+        }
+        return (version, absent, occupied)
+    }
+}
+
+struct LinkedFolderRemovalResult {
+    var retired: [String] = []
+    var failure: String?
+}

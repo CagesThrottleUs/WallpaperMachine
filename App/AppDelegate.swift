@@ -1593,7 +1593,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         [
             .init(name: "services") { [self] in tearDownServices(restoringDesktop: false) },
             .init(name: "imports") { [self] in await libraryImports.shutdown() },
-            .init(name: "links") { [self] in await linkedFolders.shutdown() },
+            .init(name: "links") { [self] in try await linkedFolders.shutdown() },
             .init(name: "steamcmd") { [self] in await workshopStore.steamCMDSetup.shutdown() },
             .init(name: "workshop") { [self] in await workshopStore.downloader.shutdown() },
             .init(name: "pixiv") { [self] in await pixivStore.downloads.shutdown() },
@@ -2486,13 +2486,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             } catch {
                 AppLog.warn("storage: the library could not be read again after its drive returned: \(error.localizedDescription)")
             }
-            // What changed in a linked folder while the library was away is imported now.
-            self?.linkedFolders.reconcileAll()
         }
         monitor.onChange = { [weak self] in
             guard let self, !self.shutdownInProgress, !self.shutdownComplete else { return }
             // A preview plays from the library too, and holds its files open.
-            if self.libraryDrive?.stopsWallpapers == true { self.previewWindow?.close() }
+            if self.libraryDrive?.stopsWallpapers == true {
+                self.previewWindow?.close()
+            } else {
+                self.linkedFolders.reconcileAll(retryingFailedImports: true)
+            }
             self.presentationPolicy?.evaluate()
         }
         monitor.onDriveConnectedAfterLaunch = { [weak self] in self?.openLibraryAfterLaunch() }
