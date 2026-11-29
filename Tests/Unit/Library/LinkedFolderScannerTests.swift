@@ -40,6 +40,18 @@ final class LinkedFolderScannerTests: XCTestCase {
     return contents
   }
 
+  private func ownedRecord() throws -> LinkedFolderRecord {
+    LinkedFolderRecord(entries: try contents().items.map {
+      .init(path: $0.path, libraryID: $0.libraryID, stamp: $0.stamp, owned: true)
+    })
+  }
+
+  private func look(_ record: inout LinkedFolderRecord, installed: Set<String>) throws -> LinkedFolderPlanner.Plan {
+    let plan = LinkedFolderPlanner.plan(record: record, scan: .contents(try contents()), mirrorsDeletions: true, installed: installed)
+    record = plan.record
+    return plan
+  }
+
   func testWorkshopCopyIsFiledUnderItsManifestsID() throws {
     _ = try project("My copy", manifest: #"{"workshopid": "123456"}"#)
     XCTAssertEqual(try contents().items.map(\.libraryID), ["123456"])
@@ -225,5 +237,132 @@ final class LinkedFolderScannerTests: XCTestCase {
     XCTAssertEqual(plan.record.entries.map(\.path), ["after.mp4"])
     XCTAssertEqual(plan.record.entries.map(\.libraryID), [item.libraryID])
     XCTAssertEqual(plan.removals, [])
+  }
+
+  func testEvictedSiblingDoesNotBlockSettlingAnotherTrackedFile() throws {
+    let edited = folder.appendingPathComponent("edit.mp4"), moved = folder.appendingPathComponent("before.mp4")
+    try Data([1]).write(to: edited)
+    try Data([2]).write(to: moved)
+    var record = try ownedRecord()
+    let installed = Set(record.entries.map(\.libraryID))
+    let placeholder = folder.appendingPathComponent(".before.mp4.icloud")
+    try FileManager.default.moveItem(at: moved, to: placeholder)
+    XCTAssertEqual(try look(&record, installed: installed).imports, [])
+    record = try JSONDecoder().decode(LinkedFolderRecord.self, from: JSONEncoder().encode(record))
+    try Data([3]).write(to: edited, options: .atomic)
+
+    let changing = try look(&record, installed: installed)
+    XCTAssertEqual(changing.imports, [])
+    XCTAssertTrue(changing.needsRecheck)
+    let settled = try look(&record, installed: installed)
+    XCTAssertEqual(settled.imports.map(\.path), ["edit.mp4"])
+    XCTAssertEqual(record.entries.first { $0.path == "before.mp4" }?.state, .present)
+    XCTAssertEqual(settled.removals, [])
+    for item in settled.imports {
+      LinkedFolderPlanner.recordImport(item, importedID: item.libraryID, owned: true, mirrorsDeletions: true, in: &record)
+    }
+    try FileManager.default.moveItem(at: placeholder, to: folder.appendingPathComponent("after.mp4"))
+    let hydrated = try look(&record, installed: installed)
+    XCTAssertEqual(hydrated.removals, [])
+    XCTAssertEqual(hydrated.imports, [])
+    XCTAssertEqual(record.entries.first { $0.path == "after.mp4" && $0.owned }?.libraryID, "local-before.mp4")
+  }
+
+  func testUnaccountedPlaceholderMayBeTheOriginalOfAReusedPath() throws {
+    let source = folder.appendingPathComponent("before.mp4")
+    let sibling = folder.appendingPathComponent("after.mp4")
+    try Data([1]).write(to: source)
+    try Data([3]).write(to: sibling)
+    var record = try ownedRecord()
+    let original = record
+    let placeholder = folder.appendingPathComponent(".after.mp4.icloud")
+    let installed = Set(record.entries.map(\.libraryID))
+    try FileManager.default.removeItem(at: sibling)
+    try FileManager.default.moveItem(at: source, to: placeholder)
+    try Data([2]).write(to: source)
+    for _ in 0..<2 {
+      let ambiguous = try look(&record, installed: installed)
+      XCTAssertEqual(ambiguous.imports, [])
+      XCTAssertEqual(ambiguous.removals, [])
+      XCTAssertEqual(record.entries, original.entries)
+    }
+    try FileManager.default.moveItem(at: placeholder, to: sibling)
+    let resolved = try look(&record, installed: installed)
+    XCTAssertEqual(resolved.imports, [])
+    XCTAssertEqual(resolved.removals, [])
+    XCTAssertEqual(record.entries.first { $0.path == "after.mp4" && $0.owned }?.libraryID, "local-before.mp4")
+    XCTAssertEqual(record.entries.first { $0.path == "before.mp4" }?.owned, false)
+  }
+
+  func testChangedPlaceholderNoLongerRulesOutAnAmbiguousRename() throws {
+    let source = folder.appendingPathComponent("rain.mp4")
+    let placeholder = folder.appendingPathComponent(".sun.mp4.icloud")
+    try Data([1]).write(to: source)
+    try Data([2]).write(to: placeholder)
+    var record = try ownedRecord()
+    let installed = Set(record.entries.map(\.libraryID))
+    _ = try look(&record, installed: installed)
+    try Data([3]).write(to: source, options: .atomic)
+    try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 100)], ofItemAtPath: placeholder.path)
+    for _ in 0..<2 {
+      let ambiguous = try look(&record, installed: installed)
+      XCTAssertEqual(ambiguous.imports, [])
+      XCTAssertEqual(ambiguous.removals, [])
+    }
+    try FileManager.default.removeItem(at: placeholder)
+    XCTAssertTrue(try look(&record, installed: installed).needsRecheck)
+    XCTAssertEqual(try look(&record, installed: installed).imports.map(\.path), ["rain.mp4"])
+  }
+
+  func testHiddenAndUnsupportedBackupsCannotClaimVisibleReplacements() throws {
+    let files = FileManager.default
+    let visible = ["rain.mp4", "snow.mp4"].map { folder.appendingPathComponent($0) }
+    let backups = [".rain.mp4", "snow.bak"].map { folder.appendingPathComponent($0) }
+    for source in visible { try Data([1]).write(to: source) }
+    var record = try ownedRecord()
+    let installed = Set(record.entries.map(\.libraryID))
+    for (source, backup) in zip(visible, backups) { try files.moveItem(at: source, to: backup) }
+    try Data([2]).write(to: visible[0])
+    let first = try look(&record, installed: installed)
+    XCTAssertEqual(first.imports, [])
+    XCTAssertEqual(first.removals, [])
+
+    try Data([3]).write(to: visible[1])
+    for source in visible {
+      let settled = try look(&record, installed: installed)
+      XCTAssertEqual(settled.imports.map(\.path), [source.lastPathComponent])
+      XCTAssertEqual(settled.removals, [])
+      for item in settled.imports {
+        XCTAssertEqual(record.entries.first { $0.path == item.path && $0.owned }?.libraryID, item.libraryID)
+        LinkedFolderPlanner.recordImport(item, importedID: item.libraryID, owned: true, mirrorsDeletions: true, in: &record)
+      }
+    }
+    for backup in backups { try files.removeItem(at: backup) }
+    let final = try look(&record, installed: installed)
+    XCTAssertEqual(final.removals, [])
+    XCTAssertEqual(final.imports, [])
+    XCTAssertEqual(record.entries.filter(\.owned).map(\.path), visible.map(\.lastPathComponent))
+  }
+
+  func testIdentifiableUnreadableRenamedProjectWinsOverItsReusedName() throws {
+    let original = try project("Ocean")
+    var record = try ownedRecord()
+    let renamed = folder.appendingPathComponent("Night")
+    try FileManager.default.moveItem(at: original, to: renamed)
+    try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: renamed.path)
+    _ = try project("Ocean")
+
+    for _ in 0..<2 {
+      let plan = try look(&record, installed: ["Ocean"])
+      XCTAssertEqual(plan.imports, [])
+      XCTAssertEqual(plan.removals, [])
+      XCTAssertEqual(record.entries.filter(\.owned).map(\.path), ["Night"])
+      XCTAssertEqual(record.entries.first { $0.path == "Ocean" }?.owned, false)
+    }
+    try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: renamed.path)
+    let readable = try look(&record, installed: ["Ocean"])
+    XCTAssertEqual(readable.imports, [])
+    XCTAssertEqual(readable.removals, [])
+    XCTAssertEqual(record.entries.first { $0.path == "Night" && $0.owned }?.libraryID, "Ocean")
   }
 }

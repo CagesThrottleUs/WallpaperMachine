@@ -35,7 +35,8 @@ enum LinkedFolderPlanner {
         let items = Dictionary(contents.items.map { ($0.path, $0) }, uniquingKeysWith: { first, _ in first })
         var pathsBySource = Dictionary(grouping: contents.identities, by: \.value)
             .mapValues { $0.map(\.key).sorted(by: >) }
-        let linkIDs = Dictionary(grouping: contents.identities.values, by: \.volume).mapValues { Set($0.map(\.linkID)) }
+        let observedSources = Set(contents.identities.values).union(contents.excludedSources)
+        let linkIDs = Dictionary(grouping: observedSources, by: \.volume).mapValues { Set($0.map(\.linkID)) }
         // The library may be on a volume that ignores case, where `Rain.mp4` lands on `rain.mp4`.
         let installedKeys = Set(installed.map { $0.lowercased() })
 
@@ -66,6 +67,19 @@ enum LinkedFolderPlanner {
             unmatchedByIdentity.append(entry)
         }
 
+        var ambiguous = Set<LinkedFolderSourceIdentity>()
+        next.placeholderEvidence = nil
+        if contents.hasUnidentifiedSources {
+            ambiguous = Set(unmatchedByIdentity.compactMap(\.stamp.source)).subtracting(observedSources)
+            if !contents.hasUnverifiableSources {
+                if let prior = record.placeholderEvidence,
+                   contents.placeholders.allSatisfy({ prior.versions[$0.key] == $0.value }) {
+                    ambiguous.formIntersection(prior.unresolved)
+                }
+                next.placeholderEvidence = .init(versions: contents.placeholders, unresolved: ambiguous)
+            }
+        }
+
         var entries: [LinkedFolderRecord.Entry] = []
         var departed: [LinkedFolderRecord.Entry] = []
         for var entry in unmatchedByIdentity {
@@ -74,8 +88,8 @@ enum LinkedFolderPlanner {
             guard !known.contains(entry.path) else { continue }
             if contents.present.contains(entry.path) {
                 known.insert(entry.path)
-                if contents.hasUnidentifiedSources, let source = contents.identities[entry.path],
-                   source != entry.stamp.source {
+                if contents.hasUnidentifiedSources, items[entry.path] != nil,
+                   entry.stamp.source.map(ambiguous.contains) ?? true {
                     entries.append(entry)
                 } else {
                     kept.append(entry)

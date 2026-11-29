@@ -14,7 +14,9 @@ written to, and playback never reads from it.
 `WALLPAPER_MACHINE_HOME` moves it too) keeps, for each link (`LinkedFolder`): the folder's
 path, a plain bookmark to find it after a rename, the identity of the selected directory,
 and **Mirror deletions**. Each file's record keeps its identity, size, modification time,
-the library id it became, and whether this link imported the item. It is local
+the library id it became, and whether this link imported the item. While identifiable placeholder
+objects are present, the link also keeps their versions and any source identities they could
+still represent. It never reads a placeholder’s contents. The record is local
 to this Mac: backups and sync folders leave it out. It is written off the main thread, one
 save after another. A file that is there but cannot be read is never saved over: links cannot
 be changed until it can. One that reads but does not decode is renamed to
@@ -106,10 +108,13 @@ placeholder): a recorded file is taken for deleted only when its name is gone.
   wallpaper is left for a hand import rather than risk claiming the other one.
 
 Files are followed by identity before their name: two files that swap names keep their own
-wallpapers. If one file takes the name of another that was deleted, the surviving file keeps
-its own wallpaper and metadata. The displaced wallpaper stays in the library but is no
-longer owned by the link. Renamed and changed files that replace many of a link's wallpapers at once are held
-for **Move to Trash** or **Keep** like departed files, and a file back under a name whose
+wallpapers. A renamed project whose identity can be read keeps its wallpaper even while its
+contents are unreadable. A hidden or unsupported backup does not claim the wallpaper: a
+replacement at the original name updates it after two stable looks. If one file takes the
+name of another that was deleted, the surviving file keeps its own wallpaper and metadata.
+The displaced wallpaper stays in the library but is no longer owned by the link. Renamed and
+changed files that replace many of a link's wallpapers at once are held for **Move to Trash**
+or **Keep** like departed files, and a file back under a name whose
 wallpaper was about to be replaced keeps that wallpaper and is imported over it once settled.
 A removal waits whenever the watcher reported a change to the folder since the look that
 decided it, or another look is queued; the next look decides again. Just before each move to
@@ -153,7 +158,11 @@ before the retry, the pending cleanup is dropped without touching the new item's
 - A name the folder still lists is never taken for deleted, whether or not it can be read.
   If iCloud has evicted a file inside a project, the installed copy is kept until the
   complete source is available again. When a name or placeholder cannot be identified,
-  departures wait: it may be a renamed source. The Trash on an external volume is also ignored.
+  departures wait: it may be a renamed source. A placeholder already observed alongside a
+  source does not block that source’s next atomic save while the placeholder stays unchanged.
+  If the replacement and the eviction first appear together, even a familiar placeholder name
+  could be the original file renamed: the update waits. The Trash on an external volume is
+  also ignored.
 - More than 20 removals at once, or more than a quarter of the link's wallpapers (a single
   file is never held), are not applied: the folder's row asks **Move to Trash** (confirmed
   again) or **Keep**, which keeps them and does not ask about them again. Removals decided one

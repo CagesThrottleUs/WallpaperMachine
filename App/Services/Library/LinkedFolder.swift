@@ -74,6 +74,11 @@ struct LinkedFolderRecord: Codable, Equatable, Sendable {
     var heldRemovals: [String] = []
     /// The pending replacements the user already approved; absent in older records.
     var confirmedReplacements: Set<String>?
+    struct PlaceholderEvidence: Codable, Equatable, Sendable {
+        var versions: [String: LinkedFolderPlaceholderVersion]
+        var unresolved: Set<LinkedFolderSourceIdentity>
+    }
+    var placeholderEvidence: PlaceholderEvidence?
 }
 
 /// A file's identity and content metadata, compared between scans before an import.
@@ -117,7 +122,10 @@ enum LinkedFolderScan: Equatable, Sendable {
         var directoryVersion: LinkedFolderDirectoryVersion?
         var sourceRoot: LinkedFolderSourceIdentity?
         var identities: [String: LinkedFolderSourceIdentity]
-        var hasUnidentifiedSources = false
+        var excludedSources: Set<LinkedFolderSourceIdentity> = []
+        var placeholders: [String: LinkedFolderPlaceholderVersion] = [:]
+        var hasUnverifiableSources = false
+        var hasUnidentifiedSources: Bool { hasUnverifiableSources || !placeholders.isEmpty }
 
         init(folder: URL, items: [Item], alsoPresent: Set<String> = [], identities: [String: LinkedFolderSourceIdentity]? = nil) {
             self.folder = folder

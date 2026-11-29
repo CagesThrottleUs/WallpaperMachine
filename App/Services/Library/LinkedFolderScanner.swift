@@ -33,6 +33,19 @@ struct LinkedFolderSourceIdentity: Codable, Hashable, Sendable {
     }
 }
 
+struct LinkedFolderPlaceholderVersion: Codable, Equatable, Sendable {
+    let object: LinkedFolderSourceIdentity
+    let changeSeconds: Int
+    let changeNanoseconds: Int
+
+    static func read(_ url: URL, values: URLResourceValues? = nil) -> Self? {
+        var info = stat()
+        guard lstat(url.path, &info) == 0, info.st_mode & S_IFMT != S_IFLNK,
+              let object = LinkedFolderSourceIdentity.read(url, values: values) else { return nil }
+        return Self(object: object, changeSeconds: info.st_ctimespec.tv_sec, changeNanoseconds: info.st_ctimespec.tv_nsec)
+    }
+}
+
 /// Looks at a linked folder. A seam so the coordinator's tests need no disk.
 protocol LinkedFolderScanning: Sendable {
     func scan(_ folder: LinkedFolder) async -> LinkedFolderScan
@@ -70,27 +83,39 @@ struct LinkedFolderScanner: LinkedFolderScanning {
         var items: [LinkedFolderScan.Item] = []
         var present = Set<String>()
         var identities: [String: LinkedFolderSourceIdentity] = [:]
-        var unidentified = false
+        var excludedSources = Set<LinkedFolderSourceIdentity>()
+        var placeholders: [String: LinkedFolderPlaceholderVersion] = [:]
+        var unverifiable = false
+        func observePlaceholder(_ url: URL, values: URLResourceValues? = nil) {
+            if let version = LinkedFolderPlaceholderVersion.read(url, values: values) {
+                placeholders[url.lastPathComponent] = version
+            } else {
+                unverifiable = true
+            }
+        }
         for name in names.sorted() {
+            let url = folder.appendingPathComponent(name)
             if let original = placeholderName(name) {
                 present.insert(original)
-                unidentified = true
+                observePlaceholder(url)
                 continue
             }
             // Listed is present, whatever reading it says: a file or project that cannot be read
             // is never taken for deleted.
             present.insert(name)
-            let url = folder.appendingPathComponent(name)
-            guard let values = try? url.resourceValues(forKeys: keys) else { unidentified = true; continue }
+            guard let values = try? url.resourceValues(forKeys: keys) else { unverifiable = true; continue }
             guard values.isSymbolicLink != true else { continue }
             let isFolder = values.isDirectory == true
             guard isFolder || values.isRegularFile == true else { continue }
-            guard values.ubiquitousItemDownloadingStatus != .notDownloaded,
-                  let source = LinkedFolderSourceIdentity.read(url, values: values) else { unidentified = true; continue }
+            if values.ubiquitousItemDownloadingStatus == .notDownloaded {
+                observePlaceholder(url, values: values)
+                continue
+            }
+            guard let source = LinkedFolderSourceIdentity.read(url, values: values) else { unverifiable = true; continue }
+            guard !name.hasPrefix("."), WallpaperImportService.libraryID(forSourceNamed: name, isDirectory: isFolder) != nil
+            else { excludedSources.insert(source); continue }
             identities[name] = source
-            guard !name.hasPrefix("."), WallpaperImportService.libraryID(forSourceNamed: name, isDirectory: isFolder) != nil,
-                  let stamp = Self.stamp(at: url, source: source, values: values)
-            else { continue }
+            guard let stamp = Self.stamp(at: url, source: source, values: values) else { continue }
             // A project copied from the Workshop under another name is filed under its item's id.
             guard let libraryID = WallpaperImportService.libraryID(forSourceAt: url, isDirectory: isFolder) else { continue }
             items.append(.init(path: name, libraryID: libraryID, stamp: stamp))
@@ -98,8 +123,10 @@ struct LinkedFolderScanner: LinkedFolderScanning {
         guard LinkedFolderDirectoryVersion.read(folder) == version,
               LinkedFolderSourceIdentity.read(folder) == root else { return .unavailable }
         var contents = LinkedFolderScan.Contents(folder: folder, items: items, alsoPresent: present, identities: identities)
+        contents.excludedSources = excludedSources
         contents.sourceRoot = root
-        contents.hasUnidentifiedSources = unidentified
+        contents.placeholders = placeholders
+        contents.hasUnverifiableSources = unverifiable
         contents.directoryVersion = version
         return .contents(contents)
     }
