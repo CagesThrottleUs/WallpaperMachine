@@ -173,6 +173,69 @@ final class StorageMoveServiceTests: XCTestCase {
         XCTAssertEqual(try linkedReceipts(["101"], in: support), moved)
     }
 
+    func testMovesLeaveMalformedLinksForNormalRecovery() throws {
+        let links = LinkedFolderStore(file: support.appendingPathComponent(LinkedFolderStore.fileName))
+        let malformed = Data("{".utf8)
+        try malformed.write(to: links.file)
+        let rename = StorageMoveService(support: support, volumes: FakeVolumes(drive: drive, sameVolume: true))
+        try rename.prepare(try rename.plan(moveTo: drive))
+        _ = try XCTUnwrap(StorageMoveService.applyPending(support: support)).get()
+        XCTAssertEqual(StorageLocation.resolve(support: support), .chosen(target))
+        XCTAssertEqual(try Data(contentsOf: links.file), malformed)
+
+        let copy = StorageMoveService(support: support, volumes: FakeVolumes(drive: drive))
+        try copy.prepare(try copy.plan(moveTo: nil))
+        _ = try XCTUnwrap(StorageMoveService.applyPending(support: support)).get()
+        XCTAssertEqual(StorageLocation.resolve(support: support), .support)
+        XCTAssertEqual(try links.load(), [])
+        XCTAssertEqual(try Data(contentsOf: support.appendingPathComponent("LinkedFolders.unreadable.json")), malformed)
+    }
+
+    func testFailedRenameAfterACopiedMoveKeepsPreviousReceipts() throws {
+        let links = LinkedFolderStore(file: support.appendingPathComponent(LinkedFolderStore.fileName))
+        var link = LinkedFolder(path: root.path)
+        link.destinations = try linkedReceipts(["101"], in: support)
+        try links.save([link])
+        let copy = StorageMoveService(support: support, volumes: FakeVolumes(drive: drive))
+        try copy.prepare(try copy.plan(moveTo: drive))
+        _ = try XCTUnwrap(StorageMoveService.applyPending(support: support)).get()
+        let moved = try linkedReceipts(["101"], in: target)
+        let rename = StorageMoveService(support: support, volumes: FakeVolumes(drive: drive, sameVolume: true))
+        try rename.prepare(try rename.plan(moveTo: nil))
+        let result = try XCTUnwrap(StorageMoveService.applyPending(support: support, beforeCommit: {
+            XCTAssertEqual(try links.load().first?.destinations, moved)
+            throw CocoaError(.fileWriteOutOfSpace)
+        }))
+        XCTAssertThrowsError(try result.get())
+        XCTAssertEqual(StorageLocation.resolve(support: support), .chosen(target))
+        XCTAssertEqual(try links.load().first?.destinations, moved)
+        XCTAssertEqual(try linkedReceipts(["101"], in: target), moved)
+    }
+
+    func testUnreadableLinksBlockARenameWithoutMovingTheLibrary() throws {
+        let file = support.appendingPathComponent(LinkedFolderStore.fileName)
+        try FileManager.default.createDirectory(at: file, withIntermediateDirectories: false)
+        let rename = StorageMoveService(support: support, volumes: FakeVolumes(drive: drive, sameVolume: true))
+        try rename.prepare(try rename.plan(moveTo: drive))
+        XCTAssertThrowsError(try XCTUnwrap(StorageMoveService.applyPending(support: support)).get())
+        XCTAssertEqual(StorageLocation.resolve(support: support), .support)
+        XCTAssertEqual(try read("Library/101/project.json"), "project-101")
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: file.path), [])
+    }
+
+    func testANameWhoseCaseChangedAfterPreparationIsNotRemovedAtLaunch() throws {
+        try put("owned", "Library/paper/project.json")
+        let service = StorageMoveService(support: support, volumes: FakeVolumes(drive: drive))
+        try service.prepare(try service.plan(moveTo: drive))
+        let intermediate = root.appendingPathComponent("renaming")
+        try FileManager.default.moveItem(at: support.appendingPathComponent("Library/paper"), to: intermediate)
+        try FileManager.default.moveItem(at: intermediate, to: support.appendingPathComponent("Library/PAPER"))
+        _ = try XCTUnwrap(StorageMoveService.applyPending(support: support)).get()
+        XCTAssertEqual(StorageLocation.resolve(support: support), .chosen(target))
+        XCTAssertEqual(try read("Library/PAPER/project.json", in: target), "owned")
+        XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: target.appendingPathComponent("Library").path).contains("PAPER"))
+    }
+
     func testMoveDoesNotClaimForeignSourceOrSubstitutedStagingDirectory() throws {
         let links = LinkedFolderStore(file: support.appendingPathComponent(LinkedFolderStore.fileName))
         var link = LinkedFolder(path: root.path)

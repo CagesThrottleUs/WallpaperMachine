@@ -69,6 +69,11 @@ move is never retried behind the user's back), and Settings → Storage shows wh
 that run. A launch that stops after the commit finishes retiring the old copy at
 the next launch without touching the new library.
 
+If two names in one source folder refer to the same entry on the destination
+disk (for example, `Scene` and `scene` on a case-insensitive disk), the copy
+stops instead of merging the folders or replacing a file. This check also runs
+at launch, so a conflicting name added after preparation cannot be committed.
+
 On the same disk a [linked folder](linked-folders.md) keeps recognizing its
 wallpapers because renaming their directories does not change their identities.
 Between disks, the move records the identities of the source directories and the
@@ -78,6 +83,10 @@ waiting for removal. The old receipts stay active until the location is committe
 the new ones are selected by that same saved choice even if the drive is unplugged
 at the following launch. An unrelated installation under the same name is never
 adopted, and a failed or interrupted move does not switch receipts by itself.
+A malformed `LinkedFolders.json` has no usable receipts; the move leaves its bytes
+alone for normal linked-folder recovery. If the file cannot be read, the move stops
+instead: even a same-disk rename may need to preserve receipts from an earlier
+move between disks.
 
 ## A drive that is not connected
 

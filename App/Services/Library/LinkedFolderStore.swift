@@ -79,7 +79,13 @@ struct LinkedFolderStore: LinkedFolderStoring {
 
     func prepareRelocation(_ copies: [String: CopiedDirectory], from source: URL, to destination: URL,
                            target: StorageLocation?) throws {
-        guard let saved = try contents() else { return }
+        let saved: File
+        do {
+            guard let contents = try contents() else { return }
+            saved = contents
+        } catch is DecodingError {
+            return
+        }
         let folders = try activeFolders(saved)
         var verified: [String: CopiedDirectory] = [:]
         for folder in folders {
