@@ -28,13 +28,13 @@ private struct BehindWindowVisualEffect: NSViewRepresentable {
     let view = NSVisualEffectView()
     view.blendingMode = .behindWindow
     view.material = .hudWindow
-    view.state = .followsWindowActiveState
+    view.state = .active
     return view
   }
 
   func updateNSView(_ view: NSVisualEffectView, context: Context) {
     if view.blendingMode != .behindWindow { view.blendingMode = .behindWindow }
     if view.material != .hudWindow { view.material = .hudWindow }
-    if view.state != .followsWindowActiveState { view.state = .followsWindowActiveState }
+    if view.state != .active { view.state = .active }
   }
 }
