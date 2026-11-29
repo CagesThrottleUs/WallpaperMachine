@@ -9,6 +9,13 @@ level.
 These are historical results about the trees they were taken on. They are not
 evidence about the current tree and must never be cited as such.
 
+## 2026-11-26 — Wave 4B: Pixiv deep browsing phase B (#28a) and cross-Mac manual sync folder (#28b)
+
+- test.py: PASS (36/36 Python suites / 731 tests; 5477 passed, 0 failed, 70 skipped of 5547 native tests in 210s)
+- verifier-w4b: PASS after fixing Pixiv translation cancellation/generation guards, Author Refresh actor cache ordering, PixivBrowseState mid-load scope/sign-in state, pre-parse JSON node cap, off-main-actor bookmark resolution, and multi-display widget merge
+- Localization: 110 new keys inserted surgically as text into App/Resources/Localizable.xcstrings across all 6 shipped languages; Extension/Localizable.xcstrings untouched
+- Scope: pure Swift/UI/tests/docs (no Rust/C++ renderer changes); Release .app not rebuilt (unrequested); opt-in --ui/desktop/live-Pixiv/iCloud-Drive checks not run
+
 ## 2026-11-26 — Wave 4A: MP4 HDR mdcv/clli & >2ch AAC/Vorbis downmix (#25a/#25c), video A-B trim (#25b), multi-display span phase 1 (#27), WebAudio GainNode & safe usershortcut (#26a/#26c), audio-response FFT tuning & per-app capture (#26b)
 
 - build.py --renderer-only: OK (C++ Media/Sound/Engine + Rust Core/Bridge rebuilt, App/Bridge/Generated regenerated)
