@@ -2299,7 +2299,11 @@ size their render targets from one shared function
 (`ResolveScreenBoundRenderTargetSizes`): the default target and every target that
 follows the screen come from the raster, a target the author sized keeps scaling
 with the render scale alone, and the canvas stays the source extent of layout,
-cursor mapping and scripts. SDR uses the Fill layout of the canvas over the
+cursor mapping and scripts. A layer-local effect buffer reports its authored size
+in `g_TextureNResolution`, so a shader that places a file texture by its pixel
+size does not zoom it when the render scale drops. `g_TextureNTexel` still
+describes the allocated buffer for sampling, and screen-bound buffers report the
+raster dimensions. SDR uses the Fill layout of the canvas over the
 output in whole points, at the display's backing scale, and draws that whole
 canvas-cover raster. With the experimental SDR display framing on
 ([**Draw only the visible part of cropped scenes**](performance.md#draw-only-the-visible-part-of-cropped-scenes),

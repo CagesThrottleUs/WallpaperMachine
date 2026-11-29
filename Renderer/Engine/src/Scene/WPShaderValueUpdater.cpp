@@ -1114,18 +1114,21 @@ void WPShaderValueUpdater::UpdateUniforms(SceneNode* node, uint32_t material_slo
             if (! SlotInRange(static_cast<uint32_t>(slot)) || slot >= info->texs.size()) continue;
             const auto target = m_scene->renderTargets.find(target_name);
             if (target == m_scene->renderTargets.end()) continue;
-            const float width  = static_cast<float>(target->second.width);
-            const float height = static_cast<float>(target->second.height);
+            const auto& buffer = target->second;
             const auto& flags  = info->texs[slot];
             if (flags.has_resolution) {
-                write(WE_GLTEX_RESOLUTION_NAMES[slot], Vec({ width, height, width, height }));
+                const float w = static_cast<float>(buffer.use_authored_resolution ? buffer.authored_width : buffer.width);
+                const float h = static_cast<float>(buffer.use_authored_resolution ? buffer.authored_height : buffer.height);
+                write(WE_GLTEX_RESOLUTION_NAMES[slot], std::array { w, h, w, h });
             }
             if (flags.has_mipmap) {
                 write(WE_GLTEX_MIPMAPINFO_NAMES[slot],
-                      ShaderValue(static_cast<float>(target->second.mipmap_level)));
+                      ShaderValue(static_cast<float>(buffer.mipmap_level)));
             }
-            if (flags.has_texel && target->second.width > 0 && target->second.height > 0) {
-                write(WE_GLTEX_TEXEL_NAMES[slot], Vec({ 1.0f / width, 1.0f / height, width, height }));
+            if (flags.has_texel && buffer.width > 0 && buffer.height > 0) {
+                const float w = static_cast<float>(buffer.width);
+                const float h = static_cast<float>(buffer.height);
+                write(WE_GLTEX_TEXEL_NAMES[slot], std::array { 1.0f / w, 1.0f / h, w, h });
             }
         }
     }
