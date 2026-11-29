@@ -108,6 +108,7 @@ final class ImportTests: XCTestCase {
         XCTAssertEqual(identical.identical, ["Ocean"])
         XCTAssertEqual(identical.linkedDestinations, link.replacingOwned)
         try Data("changed".utf8).write(to: source.appendingPathComponent("movie.mp4"))
+        link = try scanForImport(source, replacing: ["Ocean": original])
         let changed = try await importer.importItems([source], into: library, duplicates: .replaceChanged, linked: link) { _ in }
         XCTAssertEqual(changed.replacedIDs, ["Ocean"])
         let updated = try XCTUnwrap(changed.linkedDestinations["Ocean"])
@@ -165,6 +166,42 @@ final class ImportTests: XCTestCase {
         XCTAssertTrue(report.linkedDestinations.isEmpty)
         XCTAssertEqual(report.changedSources, ["Rain.mp4"])
         XCTAssertFalse(FileManager.default.fileExists(atPath: library.appendingPathComponent("local-Rain.mp4").path))
+    }
+
+    func testInPlaceEditWhileMakingPosterDiscardsStagedLinkedCopy() async throws {
+        let source = root.appendingPathComponent("Rain.mp4")
+        try Data("original".utf8).write(to: source)
+        let link = try scanForImport(source)
+        let service = WallpaperImportService(poster: { _, _ in
+            let file = try FileHandle(forWritingTo: source)
+            defer { try? file.close() }
+            try file.seekToEnd()
+            try file.write(contentsOf: Data(" extended".utf8))
+            return Data()
+        })
+        let report = try await service.importItems([source], into: library, duplicates: .replaceChanged, linked: link) { _ in }
+        XCTAssertEqual(LinkedFolderSourceIdentity.read(source), link.expected["Rain.mp4"]?.stamp.source)
+        XCTAssertEqual(report.changedSources, ["Rain.mp4"])
+        XCTAssertTrue(report.importedIDs.isEmpty)
+        XCTAssertTrue(report.linkedDestinations.isEmpty)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: library.appendingPathComponent("local-Rain.mp4").path))
+    }
+
+    func testLinkedImportDoesNotReportIdenticalForAStaleProjectStamp() async throws {
+        let source = try project("Ocean")
+        let asset = source.appendingPathComponent("movie.mp4")
+        let fm = FileManager.default
+        try fm.setAttributes([.modificationDate: Date(timeIntervalSince1970: 100)], ofItemAtPath: asset.path)
+        _ = try await importOne(source)
+        let installed = library.appendingPathComponent("Ocean")
+        let receipt = try XCTUnwrap(LinkedFolderDestinationIdentity.read(installed))
+        let link = try scanForImport(source, replacing: ["Ocean": receipt])
+        try fm.setAttributes([.modificationDate: Date(timeIntervalSince1970: 200)], ofItemAtPath: asset.path)
+        let report = try await importer.importItems([source], into: library, duplicates: .replaceChanged, linked: link) { _ in }
+        XCTAssertEqual(report.changedSources, ["Ocean"])
+        XCTAssertTrue(report.identical.isEmpty)
+        XCTAssertTrue(report.linkedDestinations.isEmpty)
+        XCTAssertEqual(LinkedFolderDestinationIdentity.read(installed), receipt)
     }
 
     func testLinkedImportRechecksTheOwnedDirectoryAfterPreparingTheReplacement() async throws {

@@ -56,9 +56,13 @@ actor WallpaperImportService {
         let sourceRoot: LinkedFolderSourceIdentity
         let expected: [String: LinkedFolderScan.Item]
 
-        func verifySource(_ candidate: URL) throws {
-            guard let source = expected[candidate.lastPathComponent]?.stamp.source,
-                  LinkedFolderSourceIdentity.read(candidate.deletingLastPathComponent()) == sourceRoot,
+        func verifySource(_ candidate: URL, checkingStamp: Bool = false) throws {
+            guard let settled = expected[candidate.lastPathComponent]?.stamp, let source = settled.source else { throw ChangedSource() }
+            if checkingStamp {
+                guard LinkedFolderScanner.stamp(at: candidate, source: source) == settled else { throw ChangedSource() }
+                try Task.checkCancellation()
+            }
+            guard LinkedFolderSourceIdentity.read(candidate.deletingLastPathComponent()) == sourceRoot,
                   LinkedFolderSourceIdentity.read(candidate) == source else { throw ChangedSource() }
         }
     }
@@ -261,7 +265,7 @@ actor WallpaperImportService {
             switch try resolveDuplicate(duplicates, candidate: candidate, isDirectory: isDirectory,
                                         imageExtension: imageExtension, installed: destination) {
             case .skip(let identical):
-                try linked?.verifySource(candidate)
+                try linked?.verifySource(candidate, checkingStamp: identical)
                 report.skipped.append(name)
                 if identical {
                     report.identical.append(name)
@@ -311,7 +315,7 @@ actor WallpaperImportService {
 
         try validateProject(at: built)
         try Task.checkCancellation()
-        try linked?.verifySource(candidate)
+        try linked?.verifySource(candidate, checkingStamp: true)
         if linked != nil, isDirectory, Self.projectID(named: name, manifestAt: built) != sourceID {
             throw POSIXError(.ESTALE)
         }

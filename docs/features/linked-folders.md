@@ -144,8 +144,12 @@ before the retry, the pending cleanup is dropped without touching the new item's
   changes nothing. A failed bookmark is never retried by path. Even a successful resolution
   must lead to the saved directory identity. Another disk mounted at the same path, or
   another folder with the same name on the same disk, cannot authorize an import or a removal.
-  Imports check both the root and the source item again before reading and before publishing
-  a staged copy. If either changed, the copy is discarded and the folder is scanned again.
+  Imports verify the root and source identities before reading. Before reporting an identical
+  copy or publishing a staged one, they verify those identities and compare the current
+  source stamp with the settled scan, including each file's metadata in a project folder.
+  A mismatch discards the result and triggers another scan. This is not an atomic filesystem
+  snapshot: an edit after the check, or one that preserves identity, size and recorded
+  modification time, can go undetected.
 - A name the folder still lists is never taken for deleted, whether or not it can be read.
   If iCloud has evicted a file inside a project, the installed copy is kept until the
   complete source is available again. When a name or placeholder cannot be identified,

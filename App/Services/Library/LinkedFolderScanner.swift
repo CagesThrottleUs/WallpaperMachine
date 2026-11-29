@@ -88,19 +88,11 @@ struct LinkedFolderScanner: LinkedFolderScanning {
             guard values.ubiquitousItemDownloadingStatus != .notDownloaded,
                   let source = LinkedFolderSourceIdentity.read(url, values: values) else { unidentified = true; continue }
             identities[name] = source
-            guard !name.hasPrefix("."), WallpaperImportService.libraryID(forSourceNamed: name, isDirectory: isFolder) != nil
+            guard !name.hasPrefix("."), WallpaperImportService.libraryID(forSourceNamed: name, isDirectory: isFolder) != nil,
+                  let stamp = Self.stamp(at: url, source: source, values: values)
             else { continue }
-            var stamp: LinkedFolderStamp
-            if isFolder {
-                guard let projectStamp = Self.projectStamp(url) else { continue }
-                stamp = projectStamp
-            } else {
-                stamp = LinkedFolderStamp(size: Int64(values.fileSize ?? 0),
-                                          modified: values.contentModificationDate ?? .distantPast)
-            }
             // A project copied from the Workshop under another name is filed under its item's id.
             guard let libraryID = WallpaperImportService.libraryID(forSourceAt: url, isDirectory: isFolder) else { continue }
-            stamp.source = source
             items.append(.init(path: name, libraryID: libraryID, stamp: stamp))
         }
         guard LinkedFolderDirectoryVersion.read(folder) == version,
@@ -110,6 +102,21 @@ struct LinkedFolderScanner: LinkedFolderScanning {
         contents.hasUnidentifiedSources = unidentified
         contents.directoryVersion = version
         return .contents(contents)
+    }
+
+    static func stamp(at url: URL, source: LinkedFolderSourceIdentity, values: URLResourceValues? = nil) -> LinkedFolderStamp? {
+        guard let values = try? values ?? URL(fileURLWithPath: url.path).resourceValues(forKeys: keys),
+              values.isSymbolicLink != true, values.ubiquitousItemDownloadingStatus != .notDownloaded else { return nil }
+        var stamp: LinkedFolderStamp
+        if values.isDirectory == true {
+            guard let project = projectStamp(url) else { return nil }
+            stamp = project
+        } else {
+            guard values.isRegularFile == true else { return nil }
+            stamp = LinkedFolderStamp(size: Int64(values.fileSize ?? 0), modified: values.contentModificationDate ?? .distantPast)
+        }
+        stamp.source = source
+        return stamp
     }
 
     private static func placeholderName(_ name: String) -> String? {
