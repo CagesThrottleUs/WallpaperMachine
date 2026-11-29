@@ -109,9 +109,7 @@ extension PanelController {
       }
       result.retired += moved
       guard !moved.isEmpty else { return }
-      var work = Self.cleanupWork(moved)
-      if !sceneStorage.isEmpty { work[.sceneStorage] = sceneStorage }
-      let cleanupFailure = await finishLinkedCleanup(work)
+      let cleanupFailure = await finishLinkedCleanup(moved, sceneStorage: sceneStorage)
       result.failure = result.failure ?? cleanupFailure?.localizedDescription
     }
     return result
@@ -131,15 +129,11 @@ extension PanelController {
   }
 
   private enum Cleanup: String, CaseIterable {
-    case favorites, playlistsAndHistory, automations, collections, placements, trim, sceneStorage, presets
-  }
-
-  private static func cleanupWork(_ ids: [String]) -> [Cleanup: [String]] {
-    Dictionary(uniqueKeysWithValues: Cleanup.allCases.filter { $0 != .sceneStorage }.map { ($0, ids) })
+    case favorites, playlistsAndHistory, automations, collections, placements, trim, presets
   }
 
   func forgetLibraryMetadata(_ ids: [String]) async throws {
-    let (_, firstError) = await clean(Self.cleanupWork(ids))
+    let (_, firstError) = await clean(Dictionary(uniqueKeysWithValues: Cleanup.allCases.map { ($0, ids) }))
     if let firstError { throw firstError }
   }
 
@@ -161,11 +155,6 @@ extension PanelController {
         case .collections: try collections.forget(ids)
         case .placements: try imagePlacement.forget(Set(ids))
         case .trim: try videoTrim.forget(Set(ids))
-        case .sceneStorage:
-          for id in ids {
-            do { try WallpaperDeletionService.forgetSceneStorage(id: id) }
-            catch { failed[step, default: []].append(id); firstError = firstError ?? error }
-          }
         case .presets: try await presets.forget(wallpaperIDs: ids)
         }
       } catch {
@@ -177,41 +166,57 @@ extension PanelController {
   }
 
   private static let pendingCleanupKey = "WallpaperMachine.linkedFolderRemovalCleanup"
+  private static let sceneStorageStep = "sceneStorage"
 
-  func retryLinkedFolderCleanup() async {
+  func retryLinkedFolderCleanup(using preflight: LinkedFolderRemovalPreflight = LinkedFolderRemovalPreflight()) async {
     guard defaults.object(forKey: Self.pendingCleanupKey) != nil else { return }
     await store.commands.run {
-      if let error = await finishLinkedCleanup([:]) {
+      if let error = await finishLinkedCleanup(using: preflight) {
         AppLog.warn("linked folders: could not finish metadata cleanup: \(error.localizedDescription)")
       }
     }
   }
 
-  private func finishLinkedCleanup(_ new: [Cleanup: [String]]) async -> Error? {
+  private func finishLinkedCleanup(
+    _ moved: [String] = [], sceneStorage: [String] = [],
+    using preflight: LinkedFolderRemovalPreflight = LinkedFolderRemovalPreflight()
+  ) async -> Error? {
     var pending = defaults.dictionary(forKey: Self.pendingCleanupKey) as? [String: [String]] ?? [:]
-    let newIDs = Set(new.values.joined())
-    for step in Cleanup.allCases {
-      let previous = (pending[step.rawValue] ?? []).filter { !newIDs.contains($0) }
-      let combined = previous + (new[step] ?? [])
-      pending[step.rawValue] = combined.isEmpty ? nil : combined
+    let newIDs = Set(moved)
+    if !moved.isEmpty {
+      for key in Cleanup.allCases.map(\.rawValue) + [Self.sceneStorageStep] {
+        let previous = (pending[key] ?? []).filter { !newIDs.contains($0) }
+        let combined = previous + (key == Self.sceneStorageStep ? sceneStorage : moved)
+        pending[key] = combined.isEmpty ? nil : combined
+      }
+      defaults.set(pending, forKey: Self.pendingCleanupKey)
     }
     guard !pending.isEmpty else { return nil }
-    if !new.isEmpty { defaults.set(pending, forKey: Self.pendingCleanupKey) }
-    let attempted = new.isEmpty ? Set(pending.values.joined()) : newIDs
+    let attempted = moved.isEmpty ? Set(pending.values.joined()) : newIDs
+    let storageIDs = pending[Self.sceneStorageStep] ?? []
     let library = ClientPaths.libraryURL
-    let candidates = await LinkedFolderRemovalPreflight().cleanupCandidates(attempted, library: library)
-    guard let version = candidates.version, LinkedFolderDirectoryVersion.read(library) == version else { return nil }
+    let candidates = await preflight.prepareCleanup(
+      attempted, removingSceneStorage: Set(storageIDs), library: library)
+    let settledStorage = candidates.removedSceneStorage.union(candidates.occupied)
+    let remainingStorage = storageIDs.filter { !settledStorage.contains($0) }
+    pending[Self.sceneStorageStep] = remainingStorage.isEmpty ? nil : remainingStorage
+    let absent: Set<String>
+    if let version = candidates.version, LinkedFolderDirectoryVersion.read(library) == version {
+      absent = candidates.absent
+    } else {
+      absent = []
+    }
     let work = Dictionary(uniqueKeysWithValues: Cleanup.allCases.map { step in
-      (step, (pending[step.rawValue] ?? []).filter(candidates.absent.contains))
+      (step, (pending[step.rawValue] ?? []).filter(absent.contains))
     })
     let (failed, firstError) = await clean(work)
-    let settled = candidates.absent.union(candidates.occupied)
+    let settled = absent.union(candidates.occupied)
     for step in Cleanup.allCases {
       let remaining = (pending[step.rawValue] ?? []).filter { !settled.contains($0) } + (failed[step] ?? [])
       pending[step.rawValue] = remaining.isEmpty ? nil : remaining
     }
     if pending.isEmpty { defaults.removeObject(forKey: Self.pendingCleanupKey) }
     else { defaults.set(pending, forKey: Self.pendingCleanupKey) }
-    return firstError
+    return candidates.firstError ?? firstError
   }
 }

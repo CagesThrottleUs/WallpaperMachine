@@ -195,6 +195,63 @@ final class PanelLibraryRemovalTests: PanelTestCase {
     }
   }
 
+  func testSceneStorageRetriesOnlyTheIDThatFailed() async throws {
+    try await withApplyingPanel { panel, _, _ in
+      let files = FileManager.default
+      let a = ClientPaths.sceneStorageURL.appendingPathComponent("a")
+      let b = ClientPaths.sceneStorageURL.appendingPathComponent("b")
+      for storage in [a, b] {
+        try files.removeItem(at: panel.library.appendingPathComponent(storage.lastPathComponent))
+        try files.createDirectory(at: storage, withIntermediateDirectories: true)
+      }
+      panel.defaults.set(["sceneStorage": ["a", "b"]], forKey: "WallpaperMachine.linkedFolderRemovalCleanup")
+
+      await panel.controller.retryLinkedFolderCleanup(using: LinkedFolderRemovalPreflight { id in
+        if id == "a" { throw CocoaError(.fileWriteNoPermission) }
+        try WallpaperDeletionService.forgetSceneStorage(id: id)
+      })
+      XCTAssertTrue(files.fileExists(atPath: a.path))
+      XCTAssertFalse(files.fileExists(atPath: b.path))
+      try files.createDirectory(at: b, withIntermediateDirectories: false)
+      await panel.controller.retryLinkedFolderCleanup()
+      XCTAssertFalse(files.fileExists(atPath: a.path))
+      XCTAssertTrue(files.fileExists(atPath: b.path), "successful scene cleanup was not replayed")
+    }
+  }
+
+  func testReinstallDuringSceneStorageCleanupKeepsItsMetadataAndPresets() async throws {
+    try await withApplyingPanel { panel, _, _ in
+      let files = FileManager.default
+      let installed = panel.library.appendingPathComponent("a")
+      let storage = ClientPaths.sceneStorageURL.appendingPathComponent("a")
+      let preset = panel.root.appendingPathComponent("UserAssets")
+        .appendingPathComponent(WallpaperPresetStore.retainedDirectoryName).appendingPathComponent(UUID().uuidString)
+      try files.removeItem(at: installed)
+      try files.createDirectory(at: storage, withIntermediateDirectories: true)
+      try rememberWallpapers(panel)
+      panel.defaults.set(["sceneStorage": ["a"], "favorites": ["a"], "presets": ["a"]],
+                         forKey: "WallpaperMachine.linkedFolderRemovalCleanup")
+
+      await panel.controller.retryLinkedFolderCleanup(using: LinkedFolderRemovalPreflight { id in
+        try WallpaperDeletionService.forgetSceneStorage(id: id)
+        try files.createDirectory(at: installed, withIntermediateDirectories: false)
+        try files.createDirectory(at: storage, withIntermediateDirectories: false)
+        try files.createDirectory(at: preset, withIntermediateDirectories: true)
+        try Data(id.utf8).write(to: preset.appendingPathComponent(".wallpaper-id"))
+      })
+      XCTAssertTrue(files.fileExists(atPath: installed.path))
+      XCTAssertEqual(panel.controller.favoriteIDs, ["a", "b"])
+      XCTAssertTrue(files.fileExists(atPath: preset.path))
+
+      await panel.controller.retryLinkedFolderCleanup()
+      try files.removeItem(at: installed)
+      await panel.controller.retryLinkedFolderCleanup()
+      XCTAssertEqual(panel.controller.favoriteIDs, ["a", "b"])
+      XCTAssertTrue(files.fileExists(atPath: preset.path))
+      XCTAssertTrue(files.fileExists(atPath: storage.path))
+    }
+  }
+
   func testTheQuestionIsAskedAtOnceWhileACommandRunsAndOnlyTheDeletionWaitsForTheQueue() async throws {
     try await withApplyingPanel { panel, bridge, _ in
       let controller = panel.controller

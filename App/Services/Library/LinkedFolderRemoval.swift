@@ -57,6 +57,14 @@ struct LinkedFolderRemoval: Sendable {
 }
 
 actor LinkedFolderRemovalPreflight {
+    private let removeSceneStorage: @Sendable (String) throws -> Void
+
+    init(removeSceneStorage: @escaping @Sendable (String) throws -> Void = {
+        try WallpaperDeletionService.forgetSceneStorage(id: $0)
+    }) {
+        self.removeSceneStorage = removeSceneStorage
+    }
+
     func check(_ ids: [String], removal: LinkedFolderRemoval, library: URL) -> (due: [String], retired: [String]) {
         var due: [String] = []
         var retired: [String] = []
@@ -71,19 +79,37 @@ actor LinkedFolderRemovalPreflight {
         return (due, retired)
     }
 
-    func cleanupCandidates(_ ids: Set<String>, library: URL) -> (version: LinkedFolderDirectoryVersion?, absent: Set<String>, occupied: Set<String>) {
-        guard let version = LinkedFolderDirectoryVersion.read(library) else { return (nil, [], []) }
+    struct Cleanup: Sendable {
+        let version: LinkedFolderDirectoryVersion?
         var absent = Set<String>()
         var occupied = Set<String>()
+        var removedSceneStorage = Set<String>()
+        var firstError: Error?
+    }
+
+    func prepareCleanup(_ ids: Set<String>, removingSceneStorage storageIDs: Set<String>, library: URL) -> Cleanup {
+        var result = Cleanup(version: LinkedFolderDirectoryVersion.read(library))
+        guard let version = result.version else { return result }
         for id in ids {
-            guard !id.isEmpty, !id.contains("/"), !id.contains("\\"), id != ".", id != ".." else { occupied.insert(id); continue }
+            guard !id.isEmpty, !id.contains("/"), !id.contains("\\"), id != ".", id != ".." else {
+                result.occupied.insert(id)
+                continue
+            }
             switch LinkedFolderRemoval.isAbsent(library.appendingPathComponent(id)) {
-            case true: absent.insert(id)
-            case false: occupied.insert(id)
+            case true:
+                result.absent.insert(id)
+                guard storageIDs.contains(id), LinkedFolderDirectoryVersion.read(library) == version else { continue }
+                do {
+                    try removeSceneStorage(id)
+                    result.removedSceneStorage.insert(id)
+                } catch {
+                    result.firstError = result.firstError ?? error
+                }
+            case false: result.occupied.insert(id)
             default: break
             }
         }
-        return (version, absent, occupied)
+        return result
     }
 }
 
