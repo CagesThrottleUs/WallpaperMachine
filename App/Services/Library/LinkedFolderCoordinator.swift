@@ -82,7 +82,7 @@ final class LinkedFolderCoordinator {
         store: any LinkedFolderStoring = LinkedFolderStore(),
         scanner: any LinkedFolderScanning = LinkedFolderScanner(),
         watch: @escaping @MainActor (URL, @escaping @MainActor () -> Void) -> (any DirectoryWatching)? = {
-            DirectoryWatcher(url: $0, onChange: $1)
+            DirectoryWatcher(url: $0, watchRoot: true, onChange: $1)
         },
         recheckDelay: Duration = .seconds(3),
         sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },

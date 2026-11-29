@@ -48,7 +48,9 @@ panel is open:
   mounts, and when the library's own drive comes back (`StorageVolumeMonitor`), because
   FSEvents cannot report what changed while the app was not running;
 - whenever the folder changes, through one `DirectoryWatcher` per link (FSEvents, debounced,
-  no polling). While the folder is missing, its nearest existing parent is watched instead, so
+  no polling). If the folder or a parent is renamed or moved on the same volume, the watcher
+  signals another look. When the bookmark finds the same folder, the watch moves to its new path.
+  While the folder is missing, its nearest existing parent is watched instead, so
   a folder put back is noticed; not the home folder, `/` or `/Volumes`, whose changes never
   stop: a folder directly under them waits for a wake, a disk mounting or the panel opening;
 - a few seconds after a look that found a file new or still changing, once, so a file whose
