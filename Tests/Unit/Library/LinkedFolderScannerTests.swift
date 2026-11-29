@@ -40,6 +40,12 @@ final class LinkedFolderScannerTests: XCTestCase {
     return contents
   }
 
+  private func bookmarkedFolder(at url: URL) throws -> LinkedFolder {
+    try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+    let root = try XCTUnwrap(LinkedFolderSourceIdentity.read(url))
+    return LinkedFolder(path: url.path, bookmark: try url.bookmarkData(), sourceRoot: root)
+  }
+
   private func ownedRecord() throws -> LinkedFolderRecord {
     LinkedFolderRecord(entries: try contents().items.map {
       .init(path: $0.path, libraryID: $0.libraryID, stamp: $0.stamp, owned: true)
@@ -112,6 +118,68 @@ final class LinkedFolderScannerTests: XCTestCase {
     let root = try XCTUnwrap(LinkedFolderSourceIdentity.read(folder))
     let link = LinkedFolder(path: folder.path, bookmark: Data([1, 2, 3]), sourceRoot: root)
     let scan = await LinkedFolderScanner().scan(link)
+    XCTAssertEqual(scan, .unavailable)
+  }
+
+  func testParentRenamedDuringEnumerationRetriesAtTheBookmarkedFolder() async throws {
+    let files = FileManager.default
+    let parent = folder.appendingPathComponent("Sources")
+    let renamed = folder.appendingPathComponent("Renamed")
+    let link = try bookmarkedFolder(at: parent.appendingPathComponent("Wallpapers"))
+    let moved = renamed.appendingPathComponent("Wallpapers")
+    let interrupted = LinkedFolderScanner.scanNow(link) { path in
+      let names = try files.contentsOfDirectory(atPath: path)
+      try files.moveItem(at: parent, to: renamed)
+      try Data([1]).write(to: moved.appendingPathComponent("new.mp4"))
+      return names
+    }
+    XCTAssertEqual(interrupted, .changedDuringScan)
+    guard case .contents(let contents) = await LinkedFolderScanner().scan(link) else { return XCTFail("moved folder not found on retry") }
+    XCTAssertEqual(contents.folder.resolvingSymlinksInPath().path, moved.resolvingSymlinksInPath().path)
+    XCTAssertEqual(contents.sourceRoot, link.sourceRoot)
+    XCTAssertEqual(contents.items.map(\.path), ["new.mp4"])
+  }
+
+  func testBookmarkMovedIntoTrashDuringEnumerationIsUnavailable() throws {
+    let files = FileManager.default
+    let link = try bookmarkedFolder(at: folder.appendingPathComponent("Selected"))
+    let trash = folder.appendingPathComponent(".Trashes/501")
+    let trashed = trash.appendingPathComponent("Selected")
+    try files.createDirectory(at: trash, withIntermediateDirectories: true)
+    let scan = LinkedFolderScanner.scanNow(link) { path in
+      let names = try files.contentsOfDirectory(atPath: path)
+      try files.moveItem(at: link.url, to: trashed)
+      return names
+    }
+    XCTAssertEqual(LinkedFolderSourceIdentity.read(trashed), link.sourceRoot)
+    XCTAssertEqual(scan, .unavailable)
+  }
+
+  func testRootDeletedDuringEnumerationIsUnavailable() throws {
+    let files = FileManager.default
+    let link = try bookmarkedFolder(at: folder.appendingPathComponent("Selected"))
+    let scan = LinkedFolderScanner.scanNow(link) { path in
+      let names = try files.contentsOfDirectory(atPath: path)
+      try files.removeItem(at: link.url)
+      return names
+    }
+    XCTAssertFalse(files.fileExists(atPath: link.path))
+    XCTAssertEqual(scan, .unavailable)
+  }
+
+  func testRootReplacedDuringEnumerationIsUnavailable() throws {
+    let files = FileManager.default
+    let link = try bookmarkedFolder(at: folder.appendingPathComponent("Selected"))
+    let replacement = folder.appendingPathComponent("Replacement")
+    try files.createDirectory(at: replacement, withIntermediateDirectories: true)
+    let replacementRoot = try XCTUnwrap(LinkedFolderSourceIdentity.read(replacement))
+    let scan = LinkedFolderScanner.scanNow(link) { path in
+      let names = try files.contentsOfDirectory(atPath: path)
+      try files.removeItem(at: link.url)
+      try files.moveItem(at: replacement, to: link.url)
+      return names
+    }
+    XCTAssertEqual(LinkedFolderSourceIdentity.read(link.url), replacementRoot)
     XCTAssertEqual(scan, .unavailable)
   }
 

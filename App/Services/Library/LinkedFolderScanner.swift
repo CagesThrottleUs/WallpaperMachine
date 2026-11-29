@@ -60,8 +60,16 @@ struct LinkedFolderScanner: LinkedFolderScanning {
     ])
 
     func scan(_ folder: LinkedFolder) async -> LinkedFolderScan {
+        Self.scanNow(folder, listNames: FileManager.default.contentsOfDirectory(atPath:))
+    }
+
+    static func scanNow(_ folder: LinkedFolder, listNames: (String) throws -> [String]) -> LinkedFolderScan {
         guard let expected = folder.sourceRoot, let url = Self.resolve(folder) else { return .unavailable }
-        return Self.scanNow(at: url, expecting: expected)
+        let scan = scanNow(at: url, expecting: expected, listNames: listNames)
+        guard case .unavailable = scan, folder.bookmark != nil, let moved = resolve(folder), moved.path != url.path,
+              LinkedFolderDirectoryVersion.read(moved) != nil, LinkedFolderSourceIdentity.read(moved) == expected
+        else { return scan }
+        return .changedDuringScan
     }
 
     /// Where the folder is now. The bookmark follows a rename or a move on its disk; it is

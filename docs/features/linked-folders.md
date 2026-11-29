@@ -53,7 +53,9 @@ panel is open:
   no polling). If the folder or a parent is renamed or moved on the same volume, the watcher
   signals another look. When the bookmark finds the same folder, the watch moves to its new path.
   If names change during a scan of the same readable folder, that scan is discarded and
-  retried after a short delay; a missing or unreadable folder is not polled.
+  retried after a short delay. If the scanned path disappears, the app checks the bookmark
+  once more before dropping the watch. A retry follows a moved folder only if its identity
+  still matches; a missing or unreadable folder is not polled.
   While the folder is missing, its nearest existing parent is watched instead, so
   a folder put back is noticed; not the home folder, `/` or `/Volumes`, whose changes never
   stop: a folder directly under them waits for a wake, a disk mounting or the panel opening;
