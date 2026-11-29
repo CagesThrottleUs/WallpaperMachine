@@ -476,6 +476,18 @@ A preview image or a web viewport never supplies the wallpaper's resolution.
 When local dimensions cannot be read, the Workshop's resolution tag is used;
 otherwise the row is omitted. Packed scenes do not need to be unpacked or rendered.
 
+Below Resolution, the Installed inspector shows **Usage**: how many times the
+wallpaper has been used and its total active duration (or **Not used yet** before
+any use is recorded). `WallpaperUsageStore` keeps these per-wallpaper counts and
+durations in `UsageStats.json` under app support, local to this Mac (not included
+in [backup packages](backup-restore.md)) and pruned when a wallpaper is deleted.
+Active duration is measured on the awake uptime clock without background polling
+timers: showing the same wallpaper on several displays at once counts wall-clock
+time once, time stops accumulating while playback is paused, displays sleep, the
+session is locked or the Mac sleeps, and reapplying or update-reloading an active
+wallpaper does not inflate its activation count. While the panel is open on an
+actively tracked wallpaper, the row refreshes once a minute.
+
 Workshop tags supplement the local manifest's tags and inferred facts, with
 duplicates removed without regard to case. Selecting an installed Workshop
 wallpaper reads missing or day-old public details in the background; downloads
@@ -1119,16 +1131,19 @@ tags are not claimed to be represented by the sum of visible group counts.
   id finds it through its description. A search that is a local collection's whole
   name (case, accents and surrounding spaces aside) also shows that collection's
   wallpapers. Filtering never activates a wallpaper. The header's
-  sort menu offers Name, Type, Favorites, File size, Date added, Last used and Energy use, with
+  sort menu offers Name, Type, Favorites, File size, Date added, Last used, Most used and Energy use, with
   a direction button beside it; choosing a key starts in the direction people ask
-  for it (names A→Z; favorites, largest, newest, most recently used and heaviest first), and
+  for it (names A→Z; favorites, largest, newest, most recently used, most used and heaviest first), and
   names break ties. File size is the wallpaper folder's total and Date added is when
   the folder entered the library (download or import), both measured off the main
   thread by `LibraryMetricsService` and re-checked only after a library reload;
   wallpapers not yet measured sort last. Last used is when the wallpaper was last
   put on a display, the newest across displays ([history](#previous-next-and-recently-used));
   a wallpaper never used since that was recorded sorts last either way, and the
-  list sorts again when a wallpaper is applied. Energy use sorts by the wallpaper's
+  list sorts again when a wallpaper is applied. Most used sorts by total active
+  usage duration from `WallpaperUsageStore` (with activation count breaking ties);
+  wallpapers never used sort last in either direction, and returning to the window
+  commits elapsed active time and re-sorts. Energy use sorts by the wallpaper's
   measured power ([Per-wallpaper energy rating](performance.md#per-wallpaper-energy-rating));
   wallpapers without a shown rating sort last in either direction, and returning to
   the window refreshes ratings recorded in the background while it was away.

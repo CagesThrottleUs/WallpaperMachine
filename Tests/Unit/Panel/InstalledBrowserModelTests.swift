@@ -549,6 +549,52 @@ final class InstalledBrowserModelTests: PanelTestCase {
     XCTAssertTrue(reopened.controller.library.descending)
   }
 
+  func testMostUsedSortFollowsUsageUpdatesRefreshesOnReturnAndRestoresAcrossReopen() async throws {
+    var clock: TimeInterval = 100
+    let usage = WallpaperUsageStore(now: { clock })
+    let panel = try makeController(usage: usage)
+    defer { Task { await panel.shutdown() } }
+    panel.controller.start()
+
+    try panel.installLibrary([
+      LibrarySpec("a", "Alpha", kind: .projectScene, preview: .none),
+      LibrarySpec("b", "Beta", kind: .projectScene, preview: .none),
+      LibrarySpec("c", "Gamma", kind: .projectScene, preview: .none),
+    ])
+    try await panel.loadLibrary()
+    try await panel.settleLibrary()
+
+    let model = panel.controller.library
+    model.setSort(.mostUsed)
+    XCTAssertEqual(titles(model), ["Alpha", "Beta", "Gamma"], "nothing used yet, so by name")
+
+    usage.recordActivations(["c"])
+    usage.syncActive(["c"], tracking: true)
+    clock += 600
+    usage.syncActive(["a"], tracking: true)
+    usage.recordActivations(["a"])
+    clock += 120
+    XCTAssertEqual(titles(model), ["Gamma", "Alpha", "Beta"], "most used first, unused last")
+
+    model.toggleSortDirection()
+    XCTAssertEqual(titles(model), ["Alpha", "Gamma", "Beta"], "least used first, unused still last")
+    model.toggleSortDirection()
+
+    // Time passes while the window is away: Alpha overtakes Gamma when returning to key.
+    clock += 1_200
+    panel.controller.windowDidBecomeKey()
+    XCTAssertEqual(titles(model), ["Alpha", "Gamma", "Beta"], "returning to key commits elapsed time and re-sorts")
+
+    let saved = try XCTUnwrap(panel.navigation.viewState)
+    XCTAssertEqual(saved.installed.sort, "mostUsed")
+    XCTAssertTrue(saved.installed.descending)
+    let reopened = try makeController()
+    defer { Task { await reopened.shutdown() } }
+    reopened.navigation.viewState = saved
+    XCTAssertEqual(reopened.controller.library.sort, .mostUsed)
+    XCTAssertTrue(reopened.controller.library.descending)
+  }
+
   func testAClearedSearchAndEachEmptyStateRecovers() async throws {
     let panel = try makeController()
     defer { Task { await panel.shutdown() } }

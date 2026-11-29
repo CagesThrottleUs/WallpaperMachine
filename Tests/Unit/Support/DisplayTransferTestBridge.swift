@@ -5,6 +5,7 @@ import Foundation
 @MainActor
 final class DisplayTransferTestBridge: LayoutSnapshotBridge {
     var assignments = ["primary": "a", "secondary": "b"]
+    var playbackState: BridgePlaybackState = .paused
     var eligible = Set(["primary", "secondary"])
     var dirtyWallpapers = Set<String>()
     /// Wallpapers the app reports it is holding back after a crash.
@@ -61,7 +62,7 @@ final class DisplayTransferTestBridge: LayoutSnapshotBridge {
             })
     }
     var currentBundle: BridgeSnapshotBundle {
-        .init(app: .init(playbackState: .paused, selectedWallpaperId: selected, activeWallpaperIds: Array(Set(assignments.values)), errors: [], heldWallpaperIds: held),
+        .init(app: .init(playbackState: playbackState, selectedWallpaperId: selected, activeWallpaperIds: Array(Set(assignments.values)), errors: [], heldWallpaperIds: held),
             library: .init(wallpapers: ["a", "b", "c"].map { id in
                 .init(id: id, title: id == "a" ? "Ocean <img src=x>" : id, kind: .webpage, supported: !unsupported.contains(id),
                       active: assignments.values.contains(id), selected: selected == id, previewPath: nil)
@@ -83,6 +84,7 @@ final class DisplayTransferTestBridge: LayoutSnapshotBridge {
         return .init(app: bundle.app, library: bundle.library, wallpaperOptions: bundle.wallpaperOptions!,
                      monitorInformation: bundle.monitorInformation, settings: bundle.settings)
     }
+    override func bootstrap() async throws -> BridgeSnapshotBundle { currentBundle }
     override func selectWallpaper(id: String) async throws -> BridgeSnapshotBundle { selected = id; return currentBundle }
     override func allSnapshots() async throws -> BridgeSnapshotBundle { currentBundle }
     override func sceneCapability(wallpaperId: String) async throws -> BridgeSceneCapability {

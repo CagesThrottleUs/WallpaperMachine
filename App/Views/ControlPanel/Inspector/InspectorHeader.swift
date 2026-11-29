@@ -37,6 +37,7 @@ struct InspectorHeader: View {
           .font(.panel(.callout))
           .foregroundStyle(theme.surface.muted.color)
         }
+        InspectorUsageRow(wallpaperID: row.id)
         if let rating = row.energy {
           VStack(alignment: .leading, spacing: 4) {
             Text(verbatim: InspectorWording.energyLine(rating))
@@ -71,6 +72,44 @@ struct InspectorHeader: View {
               onSelect: { controller.library.toggleTagFromInspector(tag, exclude: $0) })
           }
         }
+      }
+    }
+  }
+}
+
+/// The selected wallpaper's activation count and active duration. Refreshes once a minute only
+/// while the window is visible and this wallpaper is actively accumulating usage time.
+private struct InspectorUsageRow: View {
+  let wallpaperID: String
+
+  @Environment(PanelController.self) private var controller
+  @Environment(\.panelTheme) private var theme
+  @Environment(\.panelIsVisible) private var isVisible
+  @State private var refreshTick: UInt64 = 0
+
+  private struct RefreshKey: Equatable {
+    let visible: Bool
+    let wallpaperID: String
+    let tracking: Bool
+  }
+
+  var body: some View {
+    let _ = refreshTick
+    let isTracking = controller.isWallpaperTrackingUsage(wallpaperID)
+    let usage = controller.wallpaperUsage(for: wallpaperID)
+    LabeledContent("Usage") {
+      Text(verbatim: InspectorWording.usageLine(usage))
+        .textSelection(.enabled)
+    }
+    .font(.panel(.callout))
+    .foregroundStyle(theme.surface.muted.color)
+    .accessibilityIdentifier("inspector.usage")
+    .task(id: RefreshKey(visible: isVisible, wallpaperID: wallpaperID, tracking: isTracking)) {
+      guard isVisible, isTracking else { return }
+      while !Task.isCancelled {
+        do { try await Task.sleep(for: .seconds(60)) } catch { break }
+        guard !Task.isCancelled else { break }
+        refreshTick &+= 1
       }
     }
   }

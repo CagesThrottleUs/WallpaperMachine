@@ -16,6 +16,7 @@ final class BridgeStore {
     let bridge: WallpaperBridge
     let supportPrompt: SupportPromptStore?
     let history: WallpaperHistoryStore
+    let usage: WallpaperUsageStore
     var appSnapshot: BridgeAppSnapshot
     var librarySnapshot: BridgeLibrarySnapshot {
         didSet { if librarySnapshot != oldValue { libraryPresentationRevision &+= 1 } }
@@ -30,6 +31,10 @@ final class BridgeStore {
     var latestBridgeErrorMessage: String?
     var latestBridgeErrorRevision: UInt64
     var lockScreenWallpaper: LockScreenWallpaperService?
+    /// Whether usage duration should accumulate right now (false while displays sleep, the session
+    /// is locked, the Mac sleeps or the app is shutting down). Defaults to true when running without
+    /// the app shell, as in unit tests.
+    @ObservationIgnored var isUsageTrackingAllowed: @MainActor () -> Bool = { true }
     @ObservationIgnored var onSnapshotApplied: (() -> Void)?
     /// The panel's: a setting that changes rendering work was applied outside it (the menu bar's
     /// On Battery choice), so its energy readout restarts its window as it does for its own rows.
@@ -158,16 +163,18 @@ final class BridgeStore {
 
     convenience init() throws {
         self.init(bridge: try WallpaperBridge(), supportPrompt: SupportPromptStore(),
-                  history: WallpaperHistoryStore(defaults: ClientPreferences.defaults))
+                  history: WallpaperHistoryStore(defaults: ClientPreferences.defaults),
+                  usage: WallpaperUsageStore(file: ClientPaths.usageStatsURL))
     }
 
     init(bridge: WallpaperBridge, supportPrompt: SupportPromptStore? = nil,
-         history: WallpaperHistoryStore? = nil) {
+         history: WallpaperHistoryStore? = nil, usage: WallpaperUsageStore? = nil) {
         let snapshots = Self.emptySnapshots()
 
         self.bridge = bridge
         self.supportPrompt = supportPrompt
         self.history = history ?? WallpaperHistoryStore()
+        self.usage = usage ?? WallpaperUsageStore()
         self.appSnapshot = snapshots.app
         self.librarySnapshot = snapshots.library
         self.wallpaperOptionsSnapshot = snapshots.wallpaperOptions
@@ -196,6 +203,8 @@ final class BridgeStore {
         do {
             let bundle = try await bridge.bootstrap()
             apply(bundle)
+            let held = Set(appSnapshot.heldWallpaperIds)
+            usage.seedInitialActive(Set(independentAssignments().values).subtracting(held))
             libraryLoadState = .loaded
         } catch {
             libraryLoadState = .failed(error.localizedDescription)
@@ -260,6 +269,7 @@ final class BridgeStore {
         }
         let deleted = Set(report.deleted)
         history.forget(deleted)
+        usage.forget(deleted)
         let held = Set(heldWallpaperIDs)
         let available = librarySnapshot.wallpapers.compactMap { wallpaper -> String? in
             guard wallpaper.supported, !requested.contains(wallpaper.id), !held.contains(wallpaper.id)
@@ -495,7 +505,10 @@ final class BridgeStore {
             }
             throw error
         }
-        if recordsHistory { recordHistory(before: previousAssignments, returningDisplay: returningToPrevious ? displayId : nil) }
+        if recordsHistory {
+            recordHistory(before: previousAssignments, returningDisplay: returningToPrevious ? displayId : nil,
+                          recordsUsage: origin != .updateReload && !restarting)
+        }
         reportSuccessfulApply(wallpaperID: id)
         if origin.isUserChoice { onUserWallpaperChoice?(id, displayId) }
         // Startup, playlist rotation and update reloads never solicit support. Wait until
@@ -1398,11 +1411,28 @@ final class BridgeStore {
         }, uniquingKeysWith: { _, latest in latest })
     }
 
-    private func recordHistory(before: [String: String], returningDisplay: String? = nil) {
-        for (display, wallpaper) in independentAssignments() where before[display] != wallpaper {
+    private func recordHistory(before: [String: String], returningDisplay: String? = nil,
+                               recordsUsage: Bool = true) {
+        let after = independentAssignments()
+        let beforeWallpapers = Set(before.values)
+        var newlyActivated = Set<String>()
+        for (display, wallpaper) in after where before[display] != wallpaper {
             history.recordSwitch(from: before[display], to: wallpaper, on: display,
                                  returningToPrevious: display == returningDisplay)
+            if recordsUsage, !beforeWallpapers.contains(wallpaper) {
+                newlyActivated.insert(wallpaper)
+            }
         }
+        if !newlyActivated.isEmpty {
+            usage.recordActivations(newlyActivated)
+        }
+    }
+
+    func syncUsage(flushingIfStopped: Bool = false) {
+        let held = Set(appSnapshot.heldWallpaperIds)
+        let active = Set(independentAssignments().values).subtracting(held)
+        let tracking = appSnapshot.playbackState == .playing && isUsageTrackingAllowed()
+        usage.syncActive(active, tracking: tracking, flushIfStopped: flushingIfStopped)
     }
 
     private func reportSuccessfulApply(wallpaperID: String) {
@@ -1713,6 +1743,7 @@ final class BridgeStore {
                 propertyDraftEdited(other)
             }
         }
+        syncUsage()
         snapshotRevision &+= 1
         onSnapshotApplied?()
         if let newest = appSnapshot.errors.last, newest != latestBridgeErrorMessage {

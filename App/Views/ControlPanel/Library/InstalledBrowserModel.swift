@@ -483,6 +483,8 @@ final class InstalledBrowserModel {
     var favorites: Set<String>?
     /// The history's revision, while the list is sorted by last use.
     var history: UInt64?
+    /// The usage store's revision, while the list is sorted by most used.
+    var usage: UInt64?
     var language: String
   }
 
@@ -520,6 +522,7 @@ final class InstalledBrowserModel {
       rows: controller.libraryRowsCache.rebuilds, sort: sort, descending: descending,
       favorites: sort == .favorites ? favorites : nil,
       history: sort == .lastUsed ? controller.historyRevision : nil,
+      usage: sort == .mostUsed ? controller.usageRevision : nil,
       language: PanelLocale.shared.tag)
     let members = shownCollection?.wallpaperIDs
     let named = filter.text.isEmpty ? [] : filter.membersOfCollectionsNamed(in: controller.collectionRows)
@@ -535,6 +538,7 @@ final class InstalledBrowserModel {
       sorted = sort.sorted(
         rows, descending: descending, favorites: favorites,
         lastUsed: sort == .lastUsed ? controller.lastUsedDates : [:],
+        usage: sort == .mostUsed ? controller.usageStats : [:],
         locale: PanelLocale.shared.locale)
       sortedCache = (sortedKey, sorted)
     }

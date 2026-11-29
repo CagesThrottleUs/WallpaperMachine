@@ -61,7 +61,13 @@ final class InspectorRenderTests: InspectorTestCase {
   // MARK: Layout
 
   func testTheHeaderShowsResolutionAndEveryTagInEveryLanguageAndAppearance() async throws {
-    let fixture = try InspectorRenderFixture()
+    var clock: TimeInterval = 0
+    let usage = WallpaperUsageStore(now: { clock })
+    for _ in 0..<12 { usage.recordActivations([InspectorRenderFixture.selected]) }
+    usage.syncActive([InspectorRenderFixture.selected], tracking: true)
+    clock += 53 * 3_600
+    usage.syncActive([], tracking: false)
+    let fixture = try InspectorRenderFixture(usage: usage)
     try await prepare(fixture)
     var row = try XCTUnwrap(fixture.controller.libraryRow(id: InspectorRenderFixture.selected))
     row.resolution = "3840 × 2160"
@@ -89,6 +95,8 @@ final class InspectorRenderTests: InspectorTestCase {
         for tag in row.tags { XCTAssertTrue(text.contains(tag), "\(language): every original tag must be visible") }
         XCTAssertTrue(text.contains(L("Resolution")))
         XCTAssertTrue(text.contains("3840 × 2160"))
+        XCTAssertTrue(text.contains(L("Usage")))
+        XCTAssertTrue(text.contains(InspectorWording.usageLine(WallpaperUsageStats(useCount: 12, totalSeconds: 53 * 3_600))))
         XCTAssertLessThanOrEqual(hosting.sizeThatFits(in: size).width, size.width + 1)
         XCTAssertFalse(window.isVisible)
         window.contentViewController = nil

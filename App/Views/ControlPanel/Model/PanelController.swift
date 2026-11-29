@@ -521,6 +521,7 @@ final class PanelController {
     if isStarted, presentation.isVisible {
       store.supportPrompt?.recordPanelUse()
       refreshEnergyRatings()
+      refreshUsage()
     }
   }
 
@@ -541,6 +542,7 @@ final class PanelController {
     refreshLoginItemApproval()
     refreshSystemReadings()
     refreshEnergyRatings()
+    refreshUsage()
   }
 
   /// A login item waiting for approval is allowed in System Settings, which does not tell the app.

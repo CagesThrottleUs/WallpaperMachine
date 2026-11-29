@@ -659,7 +659,11 @@ pre-Sparkle installation with the DMG require the [manual smoke test](manual-smo
   repeated Previous, removal and clearing, each wallpaper's last use (newest across
   displays, bounded, and history saved before uses were dated loading, dated once in the
   order of its recent list). Not covered: real history from an older release, only a
-  hand-written blob of its shape.
+  hand-written blob of its shape. `WallpaperUsageStoreTests` — activation counting,
+  initial bootstrap seeding without relaunch inflation, active duration tracking paused
+  while unattended or paused, multi-display single-counting, periodic flush interval,
+  deletion cleanup, corrupt-file handling, and `BridgeStore` integration (switches,
+  reapply/reload exclusion, Apply to all displays single-count, and deletion).
 - `WallpaperPresetStoreTests` — typed applied-property snapshots (the listed
   properties only, with a rule-hidden one still known to a preset that names it),
   portable managed attachments, size limits, alias rejection, draft and
@@ -1441,7 +1445,7 @@ never to `.shared`.
   help names only with two or more displays that can take a wallpaper, history, library counts,
   the update dot, the issue report's facts, the changed properties it lists without typed text
   or paths and capped, marked not applied only while they wait for Apply changes, and the files a check found missing), `PanelCollectionActionsTests`,
-  `LibrarySortTests` (Last used with never-used wallpapers last either way, Energy use with unrated wallpapers last either way),
+  `LibrarySortTests` (Last used with never-used wallpapers last either way, Most used by duration then activation count with never-used wallpapers last either way, Energy use with unrated wallpapers last either way),
   `LibraryFilterTests` (search folding case, accents and width; author and description; a
   Workshop link, or an installed id, matching only that id, and a number no wallpaper has
   for its id searched as words; a collection's name), `LibrarySelectionTests`
@@ -1456,7 +1460,7 @@ never to `.shared`.
   give their grids one is checked by hand in [manual smoke](manual-smoke.md)),
   `InstalledBrowserModelTests` (the reopen state and its
   cadence, Favorites and collections as views, a 10,000-wallpaper library filtered as the user
-  types, Last used following the history, Energy use following background ratings and surviving reopen, and the search reading descriptions, links and
+  types, Last used following the history, Most used following usage updates and refreshing on return across reopen, Energy use following background ratings and surviving reopen, and the search reading descriptions, links and
   collection names, each empty state and its recovery, a typed id saying it is not installed only
   once pasted, confirmed with Return or restored, covers, the selection's life, clicks, keys, Delete, batch actions and notices, the sweep
   and edge scrolling, every tile on screen playing its preview and the hover-only setting, the

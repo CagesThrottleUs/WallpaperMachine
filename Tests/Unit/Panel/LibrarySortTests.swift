@@ -97,10 +97,44 @@ final class LibrarySortTests: XCTestCase {
       "lightest first, with ties still A to Z and unrated rows still last")
   }
 
+  func testMostUsedSortsByDurationThenCountWithNeverUsedLastEitherWayAndTiesByName() {
+    let usage: [String: WallpaperUsageStats] = [
+      "b": WallpaperUsageStats(useCount: 2, totalSeconds: 1_800),
+      "d": WallpaperUsageStats(useCount: 1, totalSeconds: 3_600),
+      "c": WallpaperUsageStats(useCount: 5, totalSeconds: 1_800),
+      "a": WallpaperUsageStats(useCount: 0, totalSeconds: 0),
+    ]
+    func order(descending: Bool) -> [String] {
+      LibraryRows.titles(
+        LibrarySort.mostUsed.sorted(
+          rows, descending: descending, favorites: [], usage: usage, locale: locale))
+    }
+    XCTAssertTrue(LibrarySort.mostUsed.startsDescending)
+    XCTAssertEqual(LibrarySort.mostUsed.name, L("Most used"))
+    XCTAssertEqual(
+      order(descending: true), ["Delta", "Gamma", "Beta", "alpha"],
+      "longest duration first, higher count breaks duration ties, never-used stays last")
+    XCTAssertEqual(
+      order(descending: false), ["Beta", "Gamma", "Delta", "alpha"],
+      "least used first, lower count first on equal duration, never-used still last")
+
+    let equalUsage: [String: WallpaperUsageStats] = [
+      "b": WallpaperUsageStats(useCount: 2, totalSeconds: 600),
+      "c": WallpaperUsageStats(useCount: 2, totalSeconds: 600),
+    ]
+    XCTAssertEqual(
+      LibraryRows.titles(
+        LibrarySort.mostUsed.sorted(
+          rows, descending: true, favorites: [], usage: equalUsage, locale: locale)),
+      ["Beta", "Gamma", "alpha", "Delta"],
+      "equal duration and count break ties A to Z")
+  }
+
   func testChoosingAKeyStartsItInItsNaturalDirection() {
     XCTAssertEqual(
-      LibrarySort.allCases.filter(\.startsDescending), [.favorites, .size, .added, .lastUsed, .energy],
-      "names and types read A to Z; favorites, size, dates and energy use start with the most")
+      LibrarySort.allCases.filter(\.startsDescending),
+      [.favorites, .size, .added, .lastUsed, .mostUsed, .energy],
+      "names and types read A to Z; favorites, size, dates, most used and energy use start with the most")
   }
 
   func testNumbersInTitlesCountAsNumbersAndAccentsAndCaseAreIgnored() {

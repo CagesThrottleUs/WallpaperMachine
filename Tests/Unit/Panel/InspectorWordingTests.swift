@@ -18,6 +18,43 @@ final class InspectorWordingTests: InspectorTestCase {
     XCTAssertEqual(InspectorWording.meta(for: row(kind: .unknown, size: 512), locale: english), "Unknown · 512 B")
   }
 
+  func testTheUsageLineCoversUnusedCountsAndEveryDurationRange() {
+    XCTAssertEqual(InspectorWording.usageLine(WallpaperUsageStats()), "Not used yet")
+    XCTAssertEqual(
+      InspectorWording.usageLine(WallpaperUsageStats(useCount: 1, totalSeconds: 0)),
+      "1 time · < 1 min")
+    XCTAssertEqual(
+      InspectorWording.usageLine(WallpaperUsageStats(useCount: 1, totalSeconds: 59)),
+      "1 time · < 1 min")
+    XCTAssertEqual(
+      InspectorWording.usageLine(WallpaperUsageStats(useCount: 2, totalSeconds: 60)),
+      "2 times · 1 min")
+    XCTAssertEqual(
+      InspectorWording.usageLine(WallpaperUsageStats(useCount: 3, totalSeconds: 45 * 60)),
+      "3 times · 45 min")
+    XCTAssertEqual(
+      InspectorWording.usageLine(WallpaperUsageStats(useCount: 4, totalSeconds: 3_600)),
+      "4 times · 1 hr")
+    XCTAssertEqual(
+      InspectorWording.usageLine(WallpaperUsageStats(useCount: 4, totalSeconds: 2 * 3_600)),
+      "4 times · 2 hr")
+    XCTAssertEqual(
+      InspectorWording.usageLine(WallpaperUsageStats(useCount: 5, totalSeconds: 2 * 3_600 + 15 * 60)),
+      "5 times · 2 hr 15 min")
+    XCTAssertEqual(
+      InspectorWording.usageLine(WallpaperUsageStats(useCount: 6, totalSeconds: 24 * 3_600)),
+      "6 times · 1 day")
+    XCTAssertEqual(
+      InspectorWording.usageLine(WallpaperUsageStats(useCount: 7, totalSeconds: 28 * 3_600)),
+      "7 times · 1 day 4 hr")
+    XCTAssertEqual(
+      InspectorWording.usageLine(WallpaperUsageStats(useCount: 8, totalSeconds: 48 * 3_600)),
+      "8 times · 2 days")
+    XCTAssertEqual(
+      InspectorWording.usageLine(WallpaperUsageStats(useCount: 9, totalSeconds: 53 * 3_600)),
+      "9 times · 2 days 5 hr")
+  }
+
   private func rating(
     level: EnergyLevel = .medium, milliwatts: Double = 1_200, displays: Int = 1, cap: Int? = 60,
     scale: Double = 0.75, battery: Double? = nil

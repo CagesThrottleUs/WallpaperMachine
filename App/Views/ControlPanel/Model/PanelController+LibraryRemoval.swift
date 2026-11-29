@@ -86,6 +86,7 @@ extension PanelController {
     playlists.forget(ids)
     do { try automations.forgetWallpapers(Set(ids)) } catch { firstError = firstError ?? error }
     store.history.forget(Set(ids))
+    store.usage.forget(Set(ids))
     workshop.updates.forget(ids)
     do { try collections.forget(ids) } catch { firstError = firstError ?? error }
     metadata.forget(ids)

@@ -18,6 +18,41 @@ enum InspectorWording {
     return parts.joined(separator: " · ")
   }
 
+  /// "3 times · 2 hr 15 min", or "Not used yet" when the wallpaper has no recorded usage.
+  static func usageLine(_ stats: WallpaperUsageStats) -> String {
+    guard stats.hasUsage else { return L("Not used yet") }
+    var parts: [String] = []
+    if stats.useCount > 0 {
+      parts.append(stats.useCount == 1 ? L("1 time") : L("\(stats.useCount) times"))
+    }
+    parts.append(usageDuration(stats.totalSeconds))
+    return parts.joined(separator: " · ")
+  }
+
+  /// Compact active duration for the inspector's Usage row: under a minute, minutes, hours and
+  /// minutes, or days and hours.
+  static func usageDuration(_ seconds: TimeInterval) -> String {
+    let clamped = seconds.isFinite ? max(0, seconds) : 0
+    let totalMinutes = Int(clamped / 60)
+    if totalMinutes == 0 { return L("< 1 min") }
+    if totalMinutes == 1 { return L("1 min") }
+    if totalMinutes < 60 { return L("\(totalMinutes) min") }
+    let totalHours = totalMinutes / 60
+    let remMinutes = totalMinutes % 60
+    if totalHours < 24 {
+      if remMinutes == 0 {
+        return totalHours == 1 ? L("1 hr") : L("\(totalHours) hr")
+      }
+      return L("\(totalHours) hr \(remMinutes) min")
+    }
+    let days = totalHours / 24
+    let remHours = totalHours % 24
+    if remHours == 0 {
+      return days == 1 ? L("1 day") : L("\(days) days")
+    }
+    return days == 1 ? L("1 day \(remHours) hr") : L("\(days) days \(remHours) hr")
+  }
+
   /// The background recorder's rating with the conditions it was measured under: a rating taken on
   /// two displays with no limit says little about one display at 30 fps. The battery sentence is
   /// there only on a Mac with a battery.
