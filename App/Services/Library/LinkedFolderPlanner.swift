@@ -214,7 +214,7 @@ enum LinkedFolderPlanner {
             let owned = Set(entries.filter(\.owned).map(\.libraryID)).union(next.pendingRemovals).union(next.heldRemovals)
             next.importedNames = names.filter { owned.contains($0.key) }
         }
-        plan.held = holdMassRemovals(in: &next, beforeScan: record.entries)
+        plan.held = holdMassRemovals(in: &next, scan: contents, beforeScan: record.entries)
         plan.removals = contents.hasUnidentifiedSources ? [] : dueRemovals(next, installed: installed, scan: contents)
         plan.record = next
         return plan
@@ -301,14 +301,17 @@ enum LinkedFolderPlanner {
         case notReached
     }
 
-    /// After a scan or import, weighs every unconfirmed departure and replacement together.
-    /// Once held, each item waits for a decision even if the rest of the batch is confirmed.
+    /// After a scan or import, weighs unconfirmed departures and eligible replacements together.
+    /// An ineligible replacement keeps its queued or held state until the scan clears it.
     static func holdMassRemovals(
-        in record: inout LinkedFolderRecord, beforeScan: [LinkedFolderRecord.Entry]? = nil
+        in record: inout LinkedFolderRecord, scan: LinkedFolderScan.Contents, beforeScan: [LinkedFolderRecord.Entry]? = nil
     ) -> [String] {
         let confirmed = record.confirmedReplacements?.intersection(record.pendingRemovals) ?? []
         record.confirmedReplacements = confirmed.isEmpty ? nil : confirmed
-        let replacements = record.pendingRemovals.filter { !confirmed.contains($0) }
+        guard !scan.hasUnidentifiedSources else { return [] }
+        let eligible = scan.eligibleReplacements(in: record, includingHeld: true).subtracting(confirmed)
+        let replacements = record.pendingRemovals.filter(eligible.contains)
+        let heldReplacements = record.heldRemovals.filter(eligible.contains)
         let departures = record.entries.indices.filter {
             let entry = record.entries[$0]
             return entry.owned && (entry.state == .held || (entry.state == .leaving && entry.removalConfirmed != true))
@@ -316,12 +319,12 @@ enum LinkedFolderPlanner {
         let total = (beforeScan ?? record.entries).lazy.filter {
             $0.owned && $0.state != .missing && !($0.state == .leaving && $0.removalConfirmed == true)
         }.count
-        let alreadyHeld = !record.heldRemovals.isEmpty || departures.contains { record.entries[$0].state == .held }
+        let alreadyHeld = !heldReplacements.isEmpty || departures.contains { record.entries[$0].state == .held }
         guard alreadyHeld || isMassRemoval(departures.count + replacements.count, of: total) else { return [] }
         for index in departures { record.entries[index].state = .held }
-        record.pendingRemovals.removeAll { !confirmed.contains($0) }
+        record.pendingRemovals.removeAll(where: eligible.contains)
         record.heldRemovals += replacements
-        return departures.map { record.entries[$0].libraryID } + record.heldRemovals
+        return departures.map { record.entries[$0].libraryID } + heldReplacements + replacements
     }
 
     /// The user confirmed held removals: those files' wallpapers are due to be removed.

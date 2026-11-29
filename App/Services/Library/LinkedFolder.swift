@@ -139,13 +139,14 @@ enum LinkedFolderScan: Equatable, Sendable {
         var hasUnverifiableSources = false
         var hasUnidentifiedSources: Bool { hasUnverifiableSources || !placeholders.isEmpty }
 
-        func eligibleReplacements(in record: LinkedFolderRecord) -> Set<String> {
-            guard !record.pendingRemovals.isEmpty, !hasUnidentifiedSources else { return [] }
+        func eligibleReplacements(in record: LinkedFolderRecord, includingHeld: Bool = false) -> Set<String> {
+            let candidates = includingHeld ? record.pendingRemovals + record.heldRemovals : record.pendingRemovals
+            guard !candidates.isEmpty, !hasUnidentifiedSources else { return [] }
             let readable = Set(items.map(\.path))
             let liveIDs = Set(items.map { $0.libraryID.lowercased() })
             let unclassified = present.subtracting(readable).union(unreadableOriginalNames)
             let unknownLegacySource = !identities.keys.allSatisfy(readable.contains)
-            return Set(record.pendingRemovals.filter { id in
+            return Set(candidates.filter { id in
                 guard !liveIDs.contains(id.lowercased()) else { return false }
                 guard let name = record.importedNames?[id] else { return !unknownLegacySource }
                 return !unclassified.contains(name)

@@ -185,7 +185,9 @@ before the retry, the pending cleanup is dropped without touching the new item's
   file is never held), are not applied: the folder's row asks **Move to Trash** (confirmed
   again) or **Keep**, which keeps them and does not ask about them again. Removals decided one
   at a time while the panel was closed are counted together, including old copies left by
-  renames with edits. Confirming removes only the wallpapers the confirmation counted;
+  renames with edits. A replacement blocked by an unreadable source is not counted. If it
+  was already held, it still needs confirmation when it becomes eligible again.
+  Confirming removes only the wallpapers the confirmation counted;
   any that left while it was open are asked about next.
 - Nothing is imported or removed while the library's drive is away.
 - **Unlink** stops following the folder; what it imported stays in the library.

@@ -121,14 +121,14 @@ final class LinkedFolderCoordinatorTests: XCTestCase {
     try? FileManager.default.removeItem(at: root)
   }
 
-  private func contents(_ names: [String], size: Int64 = 10, fileIDs: [String: UInt64] = [:]) -> LinkedFolderScan {
+  private func contents(_ names: [String], size: Int64 = 10, fileIDs: [String: UInt64] = [:], alsoPresent: Set<String> = []) -> LinkedFolderScan {
     .contents(.init(folder: root.appendingPathComponent("Folder"), items: names.map {
       var stamp = LinkedFolderStamp(size: size, modified: 1)
       stamp.source = .init(volume: "test", linkID: fileIDs[$0] ?? UInt64(truncatingIfNeeded: $0.hashValue), birthSeconds: 1, birthNanoseconds: 0)
       return LinkedFolderScan.Item(
         path: $0, libraryID: WallpaperImportService.libraryID(forSourceNamed: $0, isDirectory: false)!,
         stamp: stamp)
-    }))
+    }, alsoPresent: alsoPresent))
   }
 
   private func link(mirror: Bool = false) async throws -> UUID {
@@ -475,6 +475,40 @@ final class LinkedFolderCoordinatorTests: XCTestCase {
     await look()  // imports storm.mp4, then removes the item rain.mp4 became
     XCTAssertEqual(imported.last, ["storm.mp4"])
     XCTAssertEqual(removed, ["local-rain.mp4"])
+  }
+
+  func testPostImportConfirmationExcludesReplacementsBlockedByTheirOriginalNames() async throws {
+    scanner.next = contents(["a.mp4", "b.mp4", "c.mp4"], fileIDs: ["a.mp4": 1, "b.mp4": 2, "c.mp4": 3])
+    let id = try await link(mirror: true)
+    var removed: [String] = []
+    coordinator.remover = remover { removed += $0 }
+    let renamed = ["x.mp4", "y.mp4", "z.mp4"]
+    let fileIDs: [String: UInt64] = ["x.mp4": 1, "y.mp4": 2, "z.mp4": 3]
+
+    scanner.next = contents(renamed, size: 99, fileIDs: fileIDs, alsoPresent: ["a.mp4", "b.mp4"])
+    await look()
+    await look()
+    XCTAssertEqual(removed, ["local-c.mp4"])
+    XCTAssertEqual(coordinator.status(of: id).held, [])
+    XCTAssertEqual(Set(try XCTUnwrap(coordinator.folders.first).record.pendingRemovals), ["local-a.mp4", "local-b.mp4"])
+
+    scanner.next = contents(renamed, size: 99, fileIDs: fileIDs)
+    await look()
+    let shown = coordinator.status(of: id).held
+    XCTAssertEqual(Set(shown), ["local-a.mp4", "local-b.mp4"])
+    XCTAssertEqual(removed, ["local-c.mp4"])
+
+    scanner.next = contents(renamed, size: 99, fileIDs: fileIDs, alsoPresent: ["a.mp4"])
+    await look()
+    XCTAssertEqual(coordinator.status(of: id).held, ["local-b.mp4"])
+    try await coordinator.removeHeld(shown, for: id)
+    await coordinator.waitForIdle()
+    XCTAssertEqual(removed, ["local-c.mp4", "local-b.mp4"])
+
+    scanner.next = contents(renamed, size: 99, fileIDs: fileIDs)
+    await look()
+    XCTAssertEqual(coordinator.status(of: id).held, ["local-a.mp4"])
+    XCTAssertTrue(installed.contains("local-a.mp4"))
   }
 
   func testConfirmationRemovesOnlyWhatItCounted() async throws {

@@ -127,14 +127,16 @@ final class LinkedFolderPlannerTests: XCTestCase {
   /// departed files' wallpapers: two of a link's three at once wait for the user's go-ahead.
   func testManyReplacedItemsAreHeldForConfirmation() {
     let names = ["a.mp4", "b.mp4", "c.mp4"]
-    var record = LinkedFolderRecord(entries: names.map { entry(item($0)) })
+    let items = names.map { item($0) }
+    let contents = LinkedFolderScan.Contents(folder: folderURL, items: items)
+    var record = LinkedFolderRecord(entries: items.map { entry($0) })
     record.pendingRemovals = ["local-old-a.mp4", "local-old-b.mp4"]
-    XCTAssertEqual(LinkedFolderPlanner.holdMassRemovals(in: &record), ["local-old-a.mp4", "local-old-b.mp4"])
+    XCTAssertEqual(LinkedFolderPlanner.holdMassRemovals(in: &record, scan: contents), ["local-old-a.mp4", "local-old-b.mp4"])
     XCTAssertEqual(record.pendingRemovals, [])
     XCTAssertEqual(record.heldRemovals, ["local-old-a.mp4", "local-old-b.mp4"])
     let installed: Set<String> = Set(names.map { "local-" + $0 } + ["local-old-a.mp4", "local-old-b.mp4"])
     XCTAssertEqual(LinkedFolderPlanner.dueRemovals(record, installed: installed), [])
-    XCTAssertEqual(plan(record, scan(names.map { item($0) }), mirror: true, installed: installed).held,
+    XCTAssertEqual(plan(record, .contents(contents), mirror: true, installed: installed).held,
                    ["local-old-a.mp4", "local-old-b.mp4"])
 
     LinkedFolderPlanner.confirmHeld(["local-old-a.mp4"], in: &record)
@@ -142,18 +144,18 @@ final class LinkedFolderPlannerTests: XCTestCase {
     LinkedFolderPlanner.keepHeld(["local-old-b.mp4"], in: &record)
     XCTAssertEqual(record.heldRemovals, [])
 
-    let items = names.map { item($0) }
-    let scanBeforeImport = plan(LinkedFolderRecord(entries: items.map { entry($0) }), scan([items[2]]),
+    let staying = LinkedFolderScan.Contents(folder: folderURL, items: [items[2]])
+    let scanBeforeImport = plan(LinkedFolderRecord(entries: items.map { entry($0) }), .contents(staying),
                                 mirror: true, installed: installed)
     var waiting = scanBeforeImport.record
     waiting.pendingRemovals = ["local-old-a.mp4"]
-    XCTAssertEqual(Set(LinkedFolderPlanner.holdMassRemovals(in: &waiting)),
+    XCTAssertEqual(Set(LinkedFolderPlanner.holdMassRemovals(in: &waiting, scan: staying)),
                    Set(scanBeforeImport.held + ["local-old-a.mp4"]))
     XCTAssertEqual(waiting.heldRemovals, ["local-old-a.mp4"], "while departures wait to be asked about, it waits too")
 
-    var single = LinkedFolderRecord(entries: names.map { entry(item($0)) })
+    var single = LinkedFolderRecord(entries: items.map { entry($0) })
     single.pendingRemovals = ["local-old-a.mp4"]
-    XCTAssertEqual(LinkedFolderPlanner.holdMassRemovals(in: &single), [])
+    XCTAssertEqual(LinkedFolderPlanner.holdMassRemovals(in: &single, scan: contents), [])
     XCTAssertEqual(single.pendingRemovals, ["local-old-a.mp4"], "a single replacement never waits")
   }
 
@@ -595,6 +597,46 @@ final class LinkedFolderPlannerTests: XCTestCase {
     XCTAssertEqual(Set(next.removals), [a.libraryID, replaced])
   }
 
+  func testBlockedReplacementDoesNotHoldAnUnrelatedDeparture() {
+    let departed = item("gone.mp4")
+    let record = LinkedFolderRecord(entries: [entry(departed)], pendingRemovals: ["710"], importedNames: ["710": "Ocean"])
+    let installed: Set<String> = [departed.libraryID, "710"]
+
+    let blocked = plan(record, scan([], alsoPresent: ["Ocean"]), mirror: true, installed: installed)
+    XCTAssertEqual(blocked.removals, [departed.libraryID])
+    XCTAssertEqual(blocked.held, [])
+    XCTAssertEqual(blocked.record.pendingRemovals, ["710"])
+
+    let eligible = plan(blocked.record, scan([]), mirror: true, installed: installed)
+    XCTAssertEqual(Set(eligible.held), [departed.libraryID, "710"])
+    XCTAssertEqual(eligible.removals, [])
+  }
+
+  func testBlockedHeldReplacementKeepsItsHoldWithoutHoldingOtherDepartures() {
+    let departed = item("gone.mp4"), staying = item("staying.mp4")
+    let record = LinkedFolderRecord(entries: [entry(departed), entry(staying)], heldRemovals: ["710"], importedNames: ["710": "Ocean"])
+    let installed: Set<String> = [departed.libraryID, staying.libraryID, "710"]
+
+    let blocked = plan(record, scan([staying], alsoPresent: ["Ocean"]), mirror: true, installed: installed)
+    XCTAssertEqual(blocked.held, [])
+    XCTAssertEqual(blocked.removals, [departed.libraryID])
+    var removed = blocked.record
+    LinkedFolderPlanner.recordRemoved([departed.libraryID], in: &removed)
+
+    let remaining: Set<String> = [staying.libraryID, "710"]
+    let eligible = plan(removed, scan([staying]), mirror: true, installed: remaining)
+    XCTAssertEqual(eligible.held, ["710"])
+    XCTAssertEqual(eligible.removals, [])
+
+    var confirmed = eligible.record
+    LinkedFolderPlanner.confirmHeld(eligible.held, in: &confirmed)
+    let blockedAgain = plan(confirmed, scan([staying], alsoPresent: ["Ocean"]), mirror: true, installed: remaining)
+    XCTAssertEqual(blockedAgain.removals, [])
+    let clear = plan(blockedAgain.record, scan([]), mirror: true, installed: remaining)
+    XCTAssertEqual(clear.held, [])
+    XCTAssertEqual(Set(clear.removals), remaining)
+  }
+
   func testImportHoldsEarlierRemovalsWithoutReopeningConfirmedOnes() throws {
     let items = (1...8).map { item("clip\($0).mp4") }
     let old = ["local-old-a.mp4", "local-old-b.mp4"]
@@ -612,7 +654,7 @@ final class LinkedFolderPlannerTests: XCTestCase {
     LinkedFolderPlanner.recordImport(changed, importedID: changed.libraryID, owned: true, mirrorsDeletions: true,
                                      in: &record)
     let installed = installedBefore.union([changed.libraryID])
-    let held = LinkedFolderPlanner.holdMassRemovals(in: &record)
+    let held = LinkedFolderPlanner.holdMassRemovals(in: &record, scan: .init(folder: folderURL, items: remaining))
     XCTAssertEqual(Set(held), Set([items[0].libraryID] + old))
     XCTAssertEqual(LinkedFolderPlanner.dueRemovals(record, installed: installed), [])
 

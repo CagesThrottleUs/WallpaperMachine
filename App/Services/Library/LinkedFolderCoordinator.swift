@@ -292,13 +292,13 @@ final class LinkedFolderCoordinator {
             if contents.folder.path != folder.path { folder.path = contents.folder.path }
         }
         startWatching(id, at: contents.folder)
-        if !plan.imports.isEmpty { await runImports(plan.imports, from: contents.folder, for: id) }
+        if !plan.imports.isEmpty { await runImports(plan.imports, from: contents, for: id) }
         await runRemovals(for: id, scan: contents, unchangedSince: changesAtScan)
         if plan.needsRecheck { recheck(id) }
     }
 
     private func runImports(
-        _ items: [LinkedFolderScan.Item], from folder: URL, for id: UUID
+        _ items: [LinkedFolderScan.Item], from scan: LinkedFolderScan.Contents, for id: UUID
     ) async {
         guard let importer, let link = folders.first(where: { $0.id == id }) else { return recheck(id) }
         guard let sourceRoot = link.sourceRoot else { return }
@@ -311,7 +311,7 @@ final class LinkedFolderCoordinator {
         }
         let report: WallpaperImportService.Report
         do {
-            report = try await importer(items.map { folder.appendingPathComponent($0.path) },
+            report = try await importer(items.map { scan.folder.appendingPathComponent($0.path) },
                                         .init(replacingOwned: replacing, sourceRoot: sourceRoot, expected: expected))
         } catch is LibraryImportStore.Busy {
             return recheck(id)
@@ -329,9 +329,6 @@ final class LinkedFolderCoordinator {
         var notReached = false
         var held: [String] = []
         commit(id) { link in
-            defer {
-                held = LinkedFolderPlanner.holdMassRemovals(in: &link.record)
-            }
             for item in items {
                 switch LinkedFolderPlanner.outcome(of: item, in: report) {
                 case .imported(let libraryID):
@@ -350,6 +347,7 @@ final class LinkedFolderCoordinator {
                     notReached = true
                 }
             }
+            held = LinkedFolderPlanner.holdMassRemovals(in: &link.record, scan: scan)
         }
         statuses[id]?.held = held
         statuses[id]?.failure = report.failures.first
