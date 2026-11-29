@@ -11,16 +11,18 @@ struct LinkedFolder: Codable, Equatable, Identifiable, Sendable {
     /// A plain bookmark, not a security-scoped one: the app is not sandboxed. It finds the folder
     /// again after it is renamed or moved on its disk.
     var bookmark: Data?
+    var sourceRoot: LinkedFolderSourceIdentity?
     /// Off by default: a file deleted from the folder leaves its wallpaper in the library.
     var mirrorsDeletions: Bool
     var record: LinkedFolderRecord
     var destinations: [String: LinkedFolderDestinationIdentity]?
 
-    init(id: UUID = UUID(), path: String, bookmark: Data? = nil, mirrorsDeletions: Bool = false,
+    init(id: UUID = UUID(), path: String, bookmark: Data? = nil, sourceRoot: LinkedFolderSourceIdentity? = nil, mirrorsDeletions: Bool = false,
          record: LinkedFolderRecord = LinkedFolderRecord()) {
         self.id = id
         self.path = path
         self.bookmark = bookmark
+        self.sourceRoot = sourceRoot
         self.mirrorsDeletions = mirrorsDeletions
         self.record = record
     }
@@ -49,9 +51,6 @@ struct LinkedFolderRecord: Codable, Equatable, Sendable {
         var path: String
         var libraryID: String
         var stamp: LinkedFolderStamp
-        /// The file system's id of the file (`URLResourceKey.fileIdentifierKey`), which a rename
-        /// keeps: a renamed file keeps its wallpaper, favorites and playlist entries.
-        var fileID: UInt64?
         /// True when this link put the item in the library. An item that was already there (a
         /// Workshop item, a hand import of the same name, another link's) is never replaced or
         /// removed for this folder.
@@ -77,7 +76,7 @@ struct LinkedFolderRecord: Codable, Equatable, Sendable {
     var confirmedReplacements: Set<String>?
 }
 
-/// A file's size and modification time, enough to tell that it changed or is still being written.
+/// A file's identity and content metadata, compared between scans before an import.
 struct LinkedFolderStamp: Codable, Equatable, Sendable {
     var size: Int64
     /// Milliseconds since 1970, so a stamp read back from disk compares equal to a fresh one.
@@ -85,6 +84,7 @@ struct LinkedFolderStamp: Codable, Equatable, Sendable {
     /// For a project folder, a digest of each file's relative path, size, date and file id, so
     /// two files that swap names change the stamp although the totals do not.
     var fingerprint: String?
+    var source: LinkedFolderSourceIdentity?
 
     init(size: Int64, modified: Int64, fingerprint: String? = nil) {
         self.size = size
@@ -115,11 +115,17 @@ enum LinkedFolderScan: Equatable, Sendable {
         /// A recorded file whose name is here is never taken for deleted.
         var present: Set<String>
         var directoryVersion: LinkedFolderDirectoryVersion?
+        var sourceRoot: LinkedFolderSourceIdentity?
+        var identities: [String: LinkedFolderSourceIdentity]
+        var hasUnidentifiedSources = false
 
-        init(folder: URL, items: [Item], alsoPresent: Set<String> = []) {
+        init(folder: URL, items: [Item], alsoPresent: Set<String> = [], identities: [String: LinkedFolderSourceIdentity]? = nil) {
             self.folder = folder
             self.items = items
             self.present = Set(items.map(\.path)).union(alsoPresent)
+            self.identities = identities ?? Dictionary(uniqueKeysWithValues: items.compactMap { item in
+                item.stamp.source.map { (item.path, $0) }
+            })
         }
     }
 
@@ -129,6 +135,5 @@ enum LinkedFolderScan: Equatable, Sendable {
         /// The library id an import gives it (`WallpaperImportService.libraryID(forSourceNamed:isDirectory:)`).
         var libraryID: String
         var stamp: LinkedFolderStamp
-        var fileID: UInt64?
     }
 }

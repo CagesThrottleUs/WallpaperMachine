@@ -64,14 +64,12 @@ final class LibraryImportStore {
     /// an import is already running or this one could not copy its files. A rescan that failed
     /// afterwards still answers the report, since the files it lists are in the library; the
     /// failure shows as for any import.
-    func importAndWait(_ sources: [URL], replacingOwned: [String: LinkedFolderDestinationIdentity],
-                       expectedIDs: [String: String]) async throws
+    func importAndWait(_ sources: [URL], linked: WallpaperImportService.LinkedImport) async throws
         -> WallpaperImportService.Report {
         guard !sources.isEmpty else { return WallpaperImportService.Report() }
         return try await withCheckedThrowingContinuation { waiter in
             do {
-                try start(sources, duplicates: .replaceChanged,
-                          linked: .init(replacingOwned: replacingOwned, expectedIDs: expectedIDs))
+                try start(sources, duplicates: .replaceChanged, linked: linked)
                 linkedWaiter = waiter
             } catch {
                 waiter.resume(throwing: error)

@@ -24,25 +24,34 @@ struct LinkedFolderDirectoryVersion: Equatable, Sendable {
 
 struct LinkedFolderRemoval: Sendable {
     let folder: URL
+    let sourceRoot: LinkedFolderSourceIdentity?
     let directoryVersion: LinkedFolderDirectoryVersion?
     let departures: [String: [String]]
+    let replacements: Set<String>
     let destinations: [String: LinkedFolderDestinationIdentity]
 
     init(link: LinkedFolder, scan: LinkedFolderScan.Contents) {
         folder = scan.folder
-        directoryVersion = scan.directoryVersion
+        sourceRoot = link.sourceRoot
+        directoryVersion = !scan.hasUnidentifiedSources && scan.sourceRoot == sourceRoot ? scan.directoryVersion : nil
         departures = Dictionary(grouping: link.record.entries.filter { $0.owned && $0.state == .leaving },
                                 by: \.libraryID).mapValues { $0.map(\.path) }
+        replacements = Set(link.record.pendingRemovals)
         destinations = link.destinations ?? [:]
     }
 
     func sourceStillAllowsTrash(_ id: String) -> Bool {
-        guard let directoryVersion, LinkedFolderDirectoryVersion.read(folder) == directoryVersion else { return false }
-        return departedNamesAreAbsent(id)
+        sourceStillMatchesScan && departedNamesAreAbsent(id)
+    }
+
+    var sourceStillMatchesScan: Bool {
+        guard let directoryVersion, let sourceRoot else { return false }
+        return LinkedFolderDirectoryVersion.read(folder) == directoryVersion && LinkedFolderSourceIdentity.read(folder) == sourceRoot
     }
 
     func departedNamesAreAbsent(_ id: String) -> Bool {
-        return (departures[id] ?? []).allSatisfy { name in
+        guard let names = departures[id] else { return replacements.contains(id) }
+        return names.allSatisfy { name in
             guard !name.isEmpty, !name.contains("/"), name != ".", name != ".." else { return false }
             return Self.isAbsent(folder.appendingPathComponent(name)) == true
                 && Self.isAbsent(folder.appendingPathComponent(".\(name).icloud")) == true
@@ -68,8 +77,7 @@ actor LinkedFolderRemovalPreflight {
     func check(_ ids: [String], removal: LinkedFolderRemoval, library: URL) -> (due: [String], retired: [String]) {
         var due: [String] = []
         var retired: [String] = []
-        guard let version = removal.directoryVersion, LinkedFolderDirectoryVersion.read(removal.folder) == version
-        else { return ([], []) }
+        guard removal.sourceStillMatchesScan else { return ([], []) }
         for id in ids {
             guard removal.departedNamesAreAbsent(id) else { continue }
             guard let expected = removal.destinations[id] else { retired.append(id); continue }

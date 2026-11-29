@@ -11,14 +11,16 @@ final class LinkedFolderPlannerTests: XCTestCase {
   private func item(_ name: String, size: Int64 = 100, modified: Int64 = 1, fileID: UInt64? = nil)
     -> LinkedFolderScan.Item
   {
-    LinkedFolderScan.Item(
+    var stamp = LinkedFolderStamp(size: size, modified: modified)
+    stamp.source = .init(volume: "test", linkID: fileID ?? UInt64(truncatingIfNeeded: name.hashValue), birthSeconds: 1, birthNanoseconds: 0)
+    return LinkedFolderScan.Item(
       path: name, libraryID: WallpaperImportService.libraryID(forSourceNamed: name, isDirectory: false)!,
-      stamp: LinkedFolderStamp(size: size, modified: modified), fileID: fileID)
+      stamp: stamp)
   }
 
   private func entry(_ item: LinkedFolderScan.Item, owned: Bool = true) -> LinkedFolderRecord.Entry {
     LinkedFolderRecord.Entry(
-      path: item.path, libraryID: item.libraryID, stamp: item.stamp, fileID: item.fileID, owned: owned)
+      path: item.path, libraryID: item.libraryID, stamp: item.stamp, owned: owned)
   }
 
   private func scan(_ items: [LinkedFolderScan.Item], alsoPresent: Set<String> = []) -> LinkedFolderScan {
@@ -90,6 +92,19 @@ final class LinkedFolderPlannerTests: XCTestCase {
     XCTAssertEqual(result.removals, [])
     XCTAssertEqual(result.record.entries.map(\.path), ["Rain at night.mp4"])
     XCTAssertEqual(result.record.entries.map(\.libraryID), [before.libraryID])
+  }
+
+  func testChangedBirthTimeUnderANewNameDoesNotProveTheOriginalWasDeleted() {
+    let original = item("before.mp4", fileID: 42)
+    var other = item("after.mp4", fileID: 42)
+    other.stamp.source = .init(volume: "test", linkID: 42, birthSeconds: 2, birthNanoseconds: 0)
+    var record = LinkedFolderRecord(entries: [entry(original)])
+    for _ in 0..<2 {
+      let result = plan(record, scan([other]), mirror: true, installed: [original.libraryID])
+      XCTAssertEqual(result.removals, [])
+      XCTAssertEqual(result.record.entries.first { $0.libraryID == original.libraryID }?.state, .missing)
+      record = result.record
+    }
   }
 
   func testRenamedAndChangedFileRetiresTheOldItemWhenMirroring() {
@@ -255,7 +270,7 @@ final class LinkedFolderPlannerTests: XCTestCase {
   func testCaseOnlyReimportKeepsTheLibrarysSpelling() {
     let renamed = item("Rain.mp4", size: 300, modified: 5, fileID: 42)
     var record = LinkedFolderRecord(entries: [.init(path: "Rain.mp4", libraryID: "local-rain.mp4",
-                                                    stamp: item("rain.mp4").stamp, fileID: 42, owned: true)])
+                                                    stamp: item("rain.mp4", fileID: 42).stamp, owned: true)])
     LinkedFolderPlanner.recordImport(renamed, importedID: renamed.libraryID, owned: true, mirrorsDeletions: true,
                                      installedBefore: ["local-rain.mp4"], in: &record)
     XCTAssertEqual(record.entries.map(\.libraryID), ["local-rain.mp4"])
@@ -441,7 +456,7 @@ final class LinkedFolderPlannerTests: XCTestCase {
   func testOutcomeReadsTheImportReport() {
     let rain = item("rain.mp4")
     let project = LinkedFolderScan.Item(
-      path: "Ocean", libraryID: "Ocean", stamp: .init(size: 1, modified: 1), fileID: nil)
+      path: "Ocean", libraryID: "Ocean", stamp: .init(size: 1, modified: 1))
     var report = WallpaperImportService.Report()
     report.importedIDs = ["123456"]
     report.recognizedWorkshopIDs = ["Ocean": "123456"]
@@ -466,7 +481,7 @@ final class LinkedFolderPlannerTests: XCTestCase {
 
   func testImportThatLandedOnAnInstalledWallpaperIsNotTheLinks() {
     // The import filed a project under its manifest's Workshop id, already installed.
-    let copy = LinkedFolderScan.Item(path: "My Copy", libraryID: "My Copy", stamp: .init(size: 1, modified: 1), fileID: nil)
+    let copy = LinkedFolderScan.Item(path: "My Copy", libraryID: "My Copy", stamp: .init(size: 1, modified: 1))
     var record = LinkedFolderRecord()
     LinkedFolderPlanner.recordImport(copy, importedID: "123456", owned: false, mirrorsDeletions: true, installedBefore: ["123456"], in: &record)
     XCTAssertEqual(record.entries.map(\.owned), [false])
@@ -495,7 +510,7 @@ final class LinkedFolderPlannerTests: XCTestCase {
   }
 
   func testUnreadableProjectIsNotTakenForDeleted() {
-    let project = LinkedFolderScan.Item(path: "Ocean", libraryID: "Ocean", stamp: .init(size: 1, modified: 1), fileID: nil)
+    let project = LinkedFolderScan.Item(path: "Ocean", libraryID: "Ocean", stamp: .init(size: 1, modified: 1))
     let others = (1...4).map { item("clip\($0).mp4") }
     let record = LinkedFolderRecord(entries: ([project] + others).map { entry($0) })
     let installed = Set(([project] + others).map(\.libraryID))
@@ -520,7 +535,7 @@ final class LinkedFolderPlannerTests: XCTestCase {
   func testRenamedFileBackBeforeItsRemovalKeepsItsWallpaper() {
     // rain.mp4 was renamed storm.mp4 (keeping local-rain.mp4), then left, then came back.
     let storm = item("storm.mp4", fileID: 42)
-    var leaving = LinkedFolderRecord.Entry(path: "storm.mp4", libraryID: "local-rain.mp4", stamp: storm.stamp, fileID: 42, owned: true)
+    var leaving = LinkedFolderRecord.Entry(path: "storm.mp4", libraryID: "local-rain.mp4", stamp: storm.stamp, owned: true)
     leaving.state = .leaving
     let result = plan(LinkedFolderRecord(entries: [leaving]), scan([storm]), mirror: true, installed: ["local-rain.mp4"])
     XCTAssertEqual(result.removals, [])

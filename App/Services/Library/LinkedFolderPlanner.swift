@@ -33,47 +33,64 @@ enum LinkedFolderPlanner {
         var plan = Plan(record: record)
         var next = record
         let items = Dictionary(contents.items.map { ($0.path, $0) }, uniquingKeysWith: { first, _ in first })
-        var pathsByFileID: [UInt64: [String]] = [:]
-        for item in contents.items.reversed() {
-            if let id = item.fileID { pathsByFileID[id, default: []].append(item.path) }
-        }
+        var pathsBySource = Dictionary(grouping: contents.identities, by: \.value)
+            .mapValues { $0.map(\.key).sorted(by: >) }
+        let linkIDs = Dictionary(grouping: contents.identities.values, by: \.volume).mapValues { Set($0.map(\.linkID)) }
         // The library may be on a volume that ignores case, where `Rain.mp4` lands on `rain.mp4`.
         let installedKeys = Set(installed.map { $0.lowercased() })
 
         var kept: [LinkedFolderRecord.Entry] = []
-        var gone: [LinkedFolderRecord.Entry] = []
+        var unmatched: [LinkedFolderRecord.Entry] = []
+        var known = Set<String>()
         // A leaving item that is no longer installed has been removed: its entry is done.
         for entry in record.entries where !((entry.state == .leaving || entry.state == .held) && !installed.contains(entry.libraryID)) {
-            // A path whose file is now one this entry's file moved away from (two files swapped
-            // names) is matched by file id below, so each wallpaper stays with its own file. A new
-            // file saved over the path (another id, found nowhere else) is still a change of it.
-            if contents.present.contains(entry.path),
-               !(entry.fileID.map { mine in
-                   items[entry.path]?.fileID.map { $0 != mine } == true
-                       && pathsByFileID[mine] != nil
-               } ?? false) {
+            if let source = entry.stamp.source, contents.identities[entry.path] == source,
+               known.insert(entry.path).inserted {
                 kept.append(entry)
             } else {
-                gone.append(entry)
+                unmatched.append(entry)
             }
         }
 
         // A file that left under one name and is here under another is the same file renamed.
-        var known = Set(kept.map(\.path))
-        var departed: [LinkedFolderRecord.Entry] = []
-        matchRenames: for var entry in gone {
-            if let id = entry.fileID {
-                while let path = pathsByFileID[id]?.popLast() {
+        var unmatchedByIdentity: [LinkedFolderRecord.Entry] = []
+        matchRenames: for var entry in unmatched {
+            if let source = entry.stamp.source {
+                while let path = pathsBySource[source]?.popLast() {
                     guard known.insert(path).inserted else { continue }
                     entry.path = path
                     kept.append(entry)
                     continue matchRenames
                 }
             }
-            departed.append(entry)
+            unmatchedByIdentity.append(entry)
         }
 
         var entries: [LinkedFolderRecord.Entry] = []
+        var departed: [LinkedFolderRecord.Entry] = []
+        for var entry in unmatchedByIdentity {
+            // Another tracked source moved onto this path. Keep the displaced wallpaper in the
+            // library, but release its claim: two entries must never own the same source name.
+            guard !known.contains(entry.path) else { continue }
+            if contents.present.contains(entry.path) {
+                known.insert(entry.path)
+                if contents.hasUnidentifiedSources, let source = contents.identities[entry.path],
+                   source != entry.stamp.source {
+                    entries.append(entry)
+                } else {
+                    kept.append(entry)
+                }
+            } else if contents.hasUnidentifiedSources {
+                entries.append(entry)
+            } else if let source = entry.stamp.source, linkIDs[source.volume]?.contains(source.linkID) != true {
+                departed.append(entry)
+            } else if entry.owned {
+                // No durable identity, or the ID survives with a different birth time: the
+                // file may have been renamed and re-dated. Do not trash its wallpaper.
+                entry.state = .missing
+                entries.append(entry)
+            }
+        }
         var claimed = Set(kept.map { $0.libraryID.lowercased() })
         var reserved = Set<String>()
         for var entry in kept {
@@ -89,7 +106,9 @@ enum LinkedFolderPlanner {
             // Back in the folder: a removal still due is called off.
             entry.state = .present
             entry.removalConfirmed = nil
-            entry.fileID = item.fileID ?? entry.fileID
+            if entry.stamp.source != item.stamp.source {
+                entry.stamp = unsettled(item)
+            }
             if item.stamp == entry.stamp {
                 next.pending[item.path] = nil
                 next.failed[item.path] = nil
@@ -126,7 +145,7 @@ enum LinkedFolderPlanner {
                 // Back before its wallpaper was removed: it stays, and is imported over it once
                 // settled, since its contents may differ from what the library holds.
                 let id = next.pendingRemovals.remove(at: index)
-                entries.append(.init(path: item.path, libraryID: id, stamp: unknownStamp, fileID: item.fileID, owned: true))
+                entries.append(.init(path: item.path, libraryID: id, stamp: unsettled(item), owned: true))
                 claimed.insert(key)
                 plan.needsRecheck = true
             } else if let index = next.heldRemovals.firstIndex(where: { $0.lowercased() == key }),
@@ -134,13 +153,12 @@ enum LinkedFolderPlanner {
                 // Back while its removal was held: it stays, is no longer asked about, and is
                 // imported over it once settled.
                 let id = next.heldRemovals.remove(at: index)
-                entries.append(.init(path: item.path, libraryID: id, stamp: unknownStamp, fileID: item.fileID, owned: true))
+                entries.append(.init(path: item.path, libraryID: id, stamp: unsettled(item), owned: true))
                 claimed.insert(key)
                 plan.needsRecheck = true
             } else if installedKeys.contains(key) || claimed.contains(key) {
                 // Somebody else's item of the same id: recorded, never replaced or removed.
-                entries.append(.init(path: item.path, libraryID: item.libraryID, stamp: item.stamp,
-                                     fileID: item.fileID, owned: false))
+                entries.append(.init(path: item.path, libraryID: item.libraryID, stamp: item.stamp, owned: false))
                 claimed.insert(key)
                 next.pending[item.path] = nil
             } else if settled(item, in: &next, plan: &plan) {
@@ -173,7 +191,7 @@ enum LinkedFolderPlanner {
         } : []
         next.entries = entries.sorted { $0.path < $1.path }
         plan.held = holdMassRemovals(in: &next, beforeScan: record.entries)
-        plan.removals = dueRemovals(next, installed: installed)
+        plan.removals = contents.hasUnidentifiedSources ? [] : dueRemovals(next, installed: installed)
         plan.record = next
         return plan
     }
@@ -190,8 +208,12 @@ enum LinkedFolderPlanner {
             .filter { installed.contains($0) && !keep.contains($0.lowercased()) && seen.insert($0).inserted }
     }
 
-    /// Never equal to a file's stamp: an entry that has it is imported over at its next settled look.
-    static let unknownStamp = LinkedFolderStamp(size: -1, modified: 0)
+    /// Follow this source, but do not mistake its current content for what was last imported.
+    private static func unsettled(_ item: LinkedFolderScan.Item) -> LinkedFolderStamp {
+        var stamp = LinkedFolderStamp(size: -1, modified: 0)
+        stamp.source = item.stamp.source
+        return stamp
+    }
 
     /// Whether removing `count` of a link's `total` wallpapers at once needs the user's go-ahead.
     /// A single removal never does, however small the folder.
@@ -222,8 +244,7 @@ enum LinkedFolderPlanner {
            installedBefore.contains(previous.libraryID), !installedBefore.contains(id) {
             id = previous.libraryID
         }
-        let entry = LinkedFolderRecord.Entry(path: item.path, libraryID: id, stamp: item.stamp,
-                                             fileID: item.fileID, owned: owned)
+        let entry = LinkedFolderRecord.Entry(path: item.path, libraryID: id, stamp: item.stamp, owned: owned)
         if let index, let previous {
             record.entries[index] = entry
             // Compared without case: on the usual case-insensitive library volume a rename that
@@ -244,6 +265,7 @@ enum LinkedFolderPlanner {
     /// What an import report says became of `item`: the id it has in the library (identical
     /// content already there counts), a failure, or not reached by a cancelled import.
     static func outcome(of item: LinkedFolderScan.Item, in report: WallpaperImportService.Report) -> Outcome {
+        if report.changedSources.contains(item.path) { return .notReached }
         if report.failedSources.contains(item.path) { return .failed }
         let id = report.recognizedWorkshopIDs[item.path] ?? item.libraryID
         if report.importedIDs.contains(id) || report.skipped.contains(item.path) { return .imported(id) }

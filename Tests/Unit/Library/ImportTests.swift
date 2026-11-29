@@ -25,6 +25,15 @@ final class ImportTests: XCTestCase {
         try await importer.importItems([url], into: library, duplicates: policy, progress: { _ in })
     }
 
+    private func scanForImport(_ url: URL, replacing: [String: LinkedFolderDestinationIdentity] = [:]) throws
+        -> WallpaperImportService.LinkedImport {
+        guard case .contents(let scan) = LinkedFolderScanner.scanNow(at: url.deletingLastPathComponent()) else {
+            throw POSIXError(.ENOENT)
+        }
+        let item = try XCTUnwrap(scan.items.first { $0.path == url.lastPathComponent })
+        return .init(replacingOwned: replacing, sourceRoot: try XCTUnwrap(scan.sourceRoot), expected: [item.path: item])
+    }
+
     private func downloadedProject(_ id: String, staging: URL) throws -> URL {
         let source = try project(id)
         let destination = staging.appendingPathComponent("steamapps/workshop/content/431960/\(id)")
@@ -78,7 +87,7 @@ final class ImportTests: XCTestCase {
         try Data("invalid json".utf8).write(to: manifest)
         try Data("only copy".utf8).write(to: unique)
         let report = try await importer.importItems([source], into: library, duplicates: .replaceChanged,
-                                                    linked: .init(replacingOwned: [:], expectedIDs: ["Ocean": "Ocean"])) { _ in }
+                                                    linked: scanForImport(source)) { _ in }
         XCTAssertEqual(report.skipped, ["Ocean"])
         XCTAssertTrue(report.linkedDestinations.isEmpty)
         XCTAssertEqual(try String(contentsOf: unique, encoding: .utf8), "only copy")
@@ -88,7 +97,7 @@ final class ImportTests: XCTestCase {
     func testLinkedImportReturnsOnlyTheDirectoryItCreatedOrVerified() async throws {
         let source = try project("Ocean")
         let destination = library.appendingPathComponent("Ocean")
-        var link = WallpaperImportService.LinkedImport(replacingOwned: [:], expectedIDs: ["Ocean": "Ocean"])
+        var link = try scanForImport(source)
         let first = try await importer.importItems([source], into: library, duplicates: .replaceChanged, linked: link) { _ in }
         let original = try XCTUnwrap(first.linkedDestinations["Ocean"])
         XCTAssertEqual(LinkedFolderDestinationIdentity.read(destination), original)
@@ -113,16 +122,49 @@ final class ImportTests: XCTestCase {
         let installed = library.appendingPathComponent("123456")
         let identity = try XCTUnwrap(LinkedFolderDestinationIdentity.read(installed))
         let source = try project("Ocean")
+        let link = try scanForImport(source, replacing: ["123456": identity])
         try Data(#"{"type":"video","file":"movie.mp4","workshopid":"123456"}"#.utf8)
             .write(to: source.appendingPathComponent("project.json"))
         let report = try await importer.importItems([source], into: library, duplicates: .replaceChanged,
-                                                    linked: .init(replacingOwned: ["123456": identity],
-                                                                  expectedIDs: ["Ocean": "Ocean"])) { _ in }
+                                                    linked: link) { _ in }
         XCTAssertTrue(report.importedIDs.isEmpty)
         XCTAssertTrue(report.linkedDestinations.isEmpty)
         XCTAssertEqual(report.failures.count, 1)
         XCTAssertEqual(report.failedSources, ["Ocean"])
         XCTAssertEqual(LinkedFolderDestinationIdentity.read(installed), identity)
+    }
+
+    func testLinkedImportKeepsTheInstalledCopyWhenSourceRootChangesAfterScan() async throws {
+        let source = try project("Ocean")
+        _ = try await importOne(source)
+        let installed = library.appendingPathComponent("Ocean")
+        let receipt = try XCTUnwrap(LinkedFolderDestinationIdentity.read(installed))
+        let linked = try scanForImport(source, replacing: ["Ocean": receipt])
+        let original = root.appendingPathComponent("original")
+        try FileManager.default.moveItem(at: source.deletingLastPathComponent(), to: original)
+        _ = try project("Ocean")
+        try Data("different wallpaper".utf8).write(to: source.appendingPathComponent("movie.mp4"))
+        let report = try await importer.importItems([source], into: library, duplicates: .replaceChanged, linked: linked) { _ in }
+        XCTAssertTrue(report.importedIDs.isEmpty)
+        XCTAssertTrue(report.linkedDestinations.isEmpty)
+        XCTAssertEqual(LinkedFolderPlanner.outcome(of: try XCTUnwrap(linked.expected["Ocean"]), in: report), .notReached)
+        XCTAssertEqual(LinkedFolderDestinationIdentity.read(installed), receipt)
+        XCTAssertEqual(try String(contentsOf: installed.appendingPathComponent("movie.mp4"), encoding: .utf8), "video-content")
+    }
+
+    func testChangedSourceFileIsRecheckedBeforePublishingStagedCopy() async throws {
+        let source = root.appendingPathComponent("Rain.mp4")
+        try Data("original".utf8).write(to: source)
+        let link = try scanForImport(source)
+        let service = WallpaperImportService(poster: { _, _ in
+            try Data("new file".utf8).write(to: source, options: .atomic)
+            return Data()
+        })
+        let report = try await service.importItems([source], into: library, duplicates: .replaceChanged, linked: link) { _ in }
+        XCTAssertTrue(report.importedIDs.isEmpty)
+        XCTAssertTrue(report.linkedDestinations.isEmpty)
+        XCTAssertEqual(report.changedSources, ["Rain.mp4"])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: library.appendingPathComponent("local-Rain.mp4").path))
     }
 
     func testLinkedImportRechecksTheOwnedDirectoryAfterPreparingTheReplacement() async throws {
@@ -141,8 +183,7 @@ final class ImportTests: XCTestCase {
             return Data()
         })
         let report = try await importer.importItems([source], into: library, duplicates: .replaceChanged,
-                                                    linked: .init(replacingOwned: ["local-Rain.mp4": identity],
-                                                                  expectedIDs: ["Rain.mp4": "local-Rain.mp4"])) { _ in }
+                                                    linked: scanForImport(source, replacing: ["local-Rain.mp4": identity])) { _ in }
         XCTAssertEqual(report.skipped, ["Rain.mp4"])
         XCTAssertTrue(report.linkedDestinations.isEmpty)
         XCTAssertEqual(try String(contentsOf: installed.appendingPathComponent("Rain.mp4"), encoding: .utf8), "someone else's copy")
@@ -158,7 +199,7 @@ final class ImportTests: XCTestCase {
             return Data()
         })
         let report = try await importer.importItems([source], into: library, duplicates: .replaceChanged,
-                                                    linked: .init(replacingOwned: [:], expectedIDs: ["Rain.mp4": "local-Rain.mp4"])) { _ in }
+                                                    linked: scanForImport(source)) { _ in }
         XCTAssertEqual(report.skipped, ["Rain.mp4"])
         XCTAssertTrue(report.linkedDestinations.isEmpty)
         XCTAssertEqual(try String(contentsOf: installed.appendingPathComponent("Rain.mp4"), encoding: .utf8), "someone else's copy")
@@ -174,7 +215,7 @@ final class ImportTests: XCTestCase {
         var received = false
         let waiting = Task {
             defer { received = true }
-            return try await store.importAndWait([source], replacingOwned: [:], expectedIDs: ["Ocean": "Ocean"])
+            return try await store.importAndWait([source], linked: scanForImport(source))
         }
         let settling = try await eventually { gate.isClosedOnSomeone }
         XCTAssertTrue(settling, "the import never reached the rescan")

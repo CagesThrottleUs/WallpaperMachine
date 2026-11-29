@@ -98,16 +98,16 @@ final class PanelLibraryRemovalTests: PanelTestCase {
   private func linkedRemoval(in panel: PanelFixture, replacements: Bool = false) throws -> LinkedFolderRemoval {
     let source = panel.root.appendingPathComponent("linked", isDirectory: true)
     try FileManager.default.createDirectory(at: source, withIntermediateDirectories: true)
-    var link = LinkedFolder(path: source.path, mirrorsDeletions: true)
+    var link = LinkedFolder(path: source.path, sourceRoot: try XCTUnwrap(LinkedFolderSourceIdentity.read(source)), mirrorsDeletions: true)
     if replacements {
       try Data().write(to: source.appendingPathComponent("renamed.mp4"))
       link.record.entries = [.init(path: "renamed.mp4", libraryID: "local-renamed.mp4", stamp: .init(size: 0, modified: 0),
-                                   fileID: nil, owned: true)]
+                                   owned: true)]
       link.record.pendingRemovals = ["a", "b"]
     } else {
       link.record.entries = ["a", "b"].map {
         .init(path: "\($0).mp4", libraryID: $0, stamp: .init(size: 0, modified: 0),
-              fileID: nil, owned: true, state: .leaving)
+              owned: true, state: .leaving)
       }
     }
     link.destinations = try Dictionary(uniqueKeysWithValues: ["a", "b"].map {

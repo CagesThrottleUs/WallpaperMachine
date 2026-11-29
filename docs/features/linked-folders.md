@@ -12,10 +12,9 @@ written to, and playback never reads from it.
 
 `LinkedFolders.json` in the app-support folder (`ClientPaths.linkedFoldersURL`, so
 `WALLPAPER_MACHINE_HOME` moves it too) keeps, for each link (`LinkedFolder`): the folder's
-path, a plain bookmark of it (the app is not sandboxed; the bookmark follows a folder renamed
-or moved on its disk) and **Mirror deletions**, plus a record (`LinkedFolderRecord`): for
-each file, the library id it became, its size, modification time and file id
-(`URLResourceKey.fileIdentifierKey`), and whether this link imported the item. It is local
+path, a plain bookmark to find it after a rename, the identity of the selected directory,
+and **Mirror deletions**. Each file's record keeps its identity, size, modification time,
+the library id it became, and whether this link imported the item. It is local
 to this Mac: backups and sync folders leave it out. It is written off the main thread, one
 save after another. A file that is there but cannot be read is never saved over: links cannot
 be changed until it can. One that reads but does not decode is renamed to
@@ -25,6 +24,20 @@ unlinks or switches is kept only once it is saved.
 Linking a folder inside the library or WallpaperMachine's own folders, or one that holds
 them, is refused, and so is linking a folder twice. macOS may ask once for access to the
 Desktop or Documents folder the first time a linked folder there is read.
+
+A linked source needs a persistent volume UUID and persistent object IDs. The app checks the
+volume's advertised capability rather than assuming a drive's format. On supporting volumes
+(including APFS and Mac OS Extended), Darwin's `getattrlist(2)` documents
+`ATTR_CMNEXT_LINKID` as persistent across remounts. The link records this ID with the volume
+UUID and creation time, for both the directory and each source. Neither the inode from
+`fileIdentifierKey` nor the restart-scoped `fileResourceIdentifierKey` is a substitute.
+A volume that cannot supply the required identity cannot be linked; manual import still works.
+
+Older records saved only a path, sometimes a bookmark, and per-file inodes. They contain no
+verified identity for the root. These links wait without importing, replacing or removing
+anything, even if the bookmark resolves to a readable directory. To follow the folder again,
+unlink it and select it again. Its existing wallpapers and their metadata stay in the library;
+the new link treats them as already installed, not as copies it owns.
 
 ## When the folder is looked at
 
@@ -55,8 +68,9 @@ placeholder): a recorded file is taken for deleted only when its name is gone.
 
 `LinkedFolderPlanner` decides, from the folder and the record alone:
 
-- **A new or changed file** is imported once two looks in a row see the same size and
-  modification time, so a file still being copied is not imported half-written. The import
+- **A new or changed file** is imported once two looks in a row see the same identity, size
+  and modification time. An atomic save counts as a change even if the replacement has
+  exactly the previous size and modification time. The import
   goes through `LibraryImportStore` with **Replace if changed**, shows as any import does in
   the toolbar, and its ids follow the import's rules (`local-<name>`, `image-<name>`, a
   project's folder name or recognized Workshop id). A file whose import failed is retried
@@ -88,8 +102,10 @@ placeholder): a recorded file is taken for deleted only when its name is gone.
   case-sensitive library volume a file whose name differs only in case from an installed
   wallpaper is left for a hand import rather than risk claiming the other one.
 
-Files are followed by their file id before their name: two files that swap names keep their own
-wallpapers. Renamed and changed files that replace many of a link's wallpapers at once are held
+Files are followed by identity before their name: two files that swap names keep their own
+wallpapers. If one file takes the name of another that was deleted, the surviving file keeps
+its own wallpaper and metadata. The displaced wallpaper stays in the library but is no
+longer owned by the link. Renamed and changed files that replace many of a link's wallpapers at once are held
 for **Move to Trash** or **Keep** like departed files, and a file back under a name whose
 wallpaper was about to be replaced keeps that wallpaper and is imported over it once settled.
 A removal waits whenever the watcher reported a change to the folder since the look that
@@ -122,10 +138,15 @@ before the retry, the pending cleanup is dropped without touching the new item's
 ## Safety
 
 - A folder that is missing, unreadable, in the Trash, or on a disk that is not connected
-  changes nothing. Its row says so, and the link waits for it to come back.
+  changes nothing. A failed bookmark is never retried by path. Even a successful resolution
+  must lead to the saved directory identity. Another disk mounted at the same path, or
+  another folder with the same name on the same disk, cannot authorize an import or a removal.
+  Imports check both the root and the source item again before reading and before publishing
+  a staged copy. If either changed, the copy is discarded and the folder is scanned again.
 - A name the folder still lists is never taken for deleted, whether or not it can be read.
   If iCloud has evicted a file inside a project, the installed copy is kept until the
-  complete source is available again. The Trash on an external volume is also ignored.
+  complete source is available again. When a name or placeholder cannot be identified,
+  departures wait: it may be a renamed source. The Trash on an external volume is also ignored.
 - More than 20 removals at once, or more than a quarter of the link's wallpapers (a single
   file is never held), are not applied: the folder's row asks **Move to Trash** (confirmed
   again) or **Keep**, which keeps them and does not ask about them again. Removals decided one

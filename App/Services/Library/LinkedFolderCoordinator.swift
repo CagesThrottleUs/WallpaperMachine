@@ -31,7 +31,7 @@ final class LinkedFolderCoordinator {
     @ObservationIgnored var installedIDs: (@MainActor () -> Set<String>?)?
     /// Imports files with `.replaceChanged` and answers the report once the library has been
     /// rescanned (`LibraryImportStore.importAndWait`); throws while another import runs.
-    @ObservationIgnored var importer: (@MainActor ([URL], [String: LinkedFolderDestinationIdentity], [String: String]) async throws -> WallpaperImportService.Report)?
+    @ObservationIgnored var importer: (@MainActor ([URL], WallpaperImportService.LinkedImport) async throws -> WallpaperImportService.Report)?
     /// Moves wallpapers to the Trash and forgets them as the panel's Delete does, answering the
     /// ids it removed. Set by an open panel, nil while none is. Just before it removes anything,
     /// in its turn in the command queue, it asks the second argument which of the ids are still
@@ -166,12 +166,12 @@ final class LinkedFolderCoordinator {
     func add(_ url: URL, library: URL = ClientPaths.libraryURL, support: URL = ClientPaths.supportURL) async throws -> LinkedFolder {
         loadIfNeeded()
         let chosen = url.standardizedFileURL
-        let (folder, bookmark) = try await Task.detached(priority: .userInitiated) {
+        let (folder, bookmark, sourceRoot) = try await Task.detached(priority: .userInitiated) {
             try Self.validate(chosen, library: library, support: support)
         }.value
-        let link = LinkedFolder(path: folder.path, bookmark: bookmark)
+        let link = LinkedFolder(path: folder.path, bookmark: bookmark, sourceRoot: sourceRoot)
         try await transact { links in
-            guard !links.contains(where: { $0.path == link.path }) else {
+            guard !links.contains(where: { $0.path == link.path || $0.sourceRoot == sourceRoot }) else {
                 throw WallpaperActionError(message: String(localized: "This folder is already linked."))
             }
             links.append(link)
@@ -272,6 +272,9 @@ final class LinkedFolderCoordinator {
                                             mirrorsDeletions: current.mirrorsDeletions, installed: installed)
         var status = statuses[id] ?? Status()
         status.isUnavailable = plan.isUnavailable
+        if current.sourceRoot == nil {
+            status.failure = String(localized: "Unlink this folder and link it again to verify its identity. Existing wallpapers will stay in the library.")
+        }
         status.held = plan.held
         statuses[id] = status
         guard case .contents(let contents) = scan else {
@@ -297,16 +300,18 @@ final class LinkedFolderCoordinator {
         _ items: [LinkedFolderScan.Item], from folder: URL, installedBefore: Set<String>, for id: UUID
     ) async {
         guard let importer, let link = folders.first(where: { $0.id == id }) else { return recheck(id) }
-        let expected = Dictionary(uniqueKeysWithValues: items.map { ($0.path, $0.libraryID) })
+        guard let sourceRoot = link.sourceRoot else { return }
+        let expected = Dictionary(uniqueKeysWithValues: items.map { ($0.path, $0) })
         var replacing: [String: LinkedFolderDestinationIdentity] = [:]
         for entry in link.record.entries where entry.owned {
-            if let target = expected[entry.path], target.lowercased() == entry.libraryID.lowercased() {
+            if let target = expected[entry.path]?.libraryID, target.lowercased() == entry.libraryID.lowercased() {
                 replacing[target] = link.destinations?[entry.libraryID]
             }
         }
         let report: WallpaperImportService.Report
         do {
-            report = try await importer(items.map { folder.appendingPathComponent($0.path) }, replacing, expected)
+            report = try await importer(items.map { folder.appendingPathComponent($0.path) },
+                                        .init(replacingOwned: replacing, sourceRoot: sourceRoot, expected: expected))
         } catch is LibraryImportStore.Busy {
             return recheck(id)
         } catch {
@@ -371,7 +376,7 @@ final class LinkedFolderCoordinator {
             guard let self else { return true }
             return self.changes[id, default: 0] != changesAtScan || self.dirty.contains(id)
         }
-        guard !changed() else { return }
+        guard !changed(), !scan.hasUnidentifiedSources else { return }
         let due = dueRemovals(id)
         guard !due.isEmpty else { return }
         guard let remover, let link = folders.first(where: { $0.id == id }) else {
@@ -528,7 +533,7 @@ final class LinkedFolderCoordinator {
     }
 
     /// The folder to link and a bookmark of it. Runs off the main actor: it reads the disk.
-    nonisolated static func validate(_ url: URL, library: URL, support: URL) throws -> (URL, Data?) {
+    nonisolated static func validate(_ url: URL, library: URL, support: URL) throws -> (URL, Data?, LinkedFolderSourceIdentity) {
         let folder = url.resolvingSymlinksInPath().standardizedFileURL
         var isDirectory: ObjCBool = false
         guard FileManager.default.fileExists(atPath: folder.path, isDirectory: &isDirectory), isDirectory.boolValue,
@@ -540,7 +545,10 @@ final class LinkedFolderCoordinator {
                 throw WallpaperActionError(message: String(localized: "Choose a source outside WallpaperMachine’s managed library."))
             }
         }
-        return (folder, try? folder.bookmarkData())
+        guard let sourceRoot = LinkedFolderSourceIdentity.read(folder) else {
+            throw WallpaperActionError(message: String(localized: "This folder does not provide persistent file identities. Choose a folder on an APFS or Mac OS Extended volume."))
+        }
+        return (folder, try? folder.bookmarkData(), sourceRoot)
     }
 
     nonisolated private static func isWithin(_ child: URL, _ parent: URL) -> Bool {

@@ -43,6 +43,7 @@ actor WallpaperImportService {
         /// a copy of: folder name to item id. They are filed under that id.
         var recognizedWorkshopIDs: [String: String] = [:]
         var linkedDestinations: [String: LinkedFolderDestinationIdentity] = [:]
+        var changedSources: Set<String> = []
 
         mutating func recordFailure(_ error: Error, source: String) {
             failedSources.insert(source)
@@ -52,8 +53,17 @@ actor WallpaperImportService {
 
     struct LinkedImport: Sendable {
         var replacingOwned: [String: LinkedFolderDestinationIdentity]
-        var expectedIDs: [String: String]
+        let sourceRoot: LinkedFolderSourceIdentity
+        let expected: [String: LinkedFolderScan.Item]
+
+        func verifySource(_ candidate: URL) throws {
+            guard let source = expected[candidate.lastPathComponent]?.stamp.source,
+                  LinkedFolderSourceIdentity.read(candidate.deletingLastPathComponent()) == sourceRoot,
+                  LinkedFolderSourceIdentity.read(candidate) == source else { throw ChangedSource() }
+        }
     }
+
+    private struct ChangedSource: Error {}
 
     struct ImportError: LocalizedError {
         let message: String
@@ -162,6 +172,8 @@ actor WallpaperImportService {
                                                   duplicates: duplicates, linked: linked, report: &report)
                     } catch is CancellationError {
                         throw CancellationError()
+                    } catch is ChangedSource {
+                        report.changedSources.insert(name)
                     } catch {
                         report.recordFailure(error, source: name)
                     }
@@ -191,6 +203,7 @@ actor WallpaperImportService {
     ) async throws {
         let fm = FileManager.default
         let name = candidate.lastPathComponent
+        try linked?.verifySource(candidate)
         let resolved = candidate.resolvingSymlinksInPath().standardizedFileURL
         guard !isWithin(resolved, library), !isWithin(library, resolved) else {
             throw ImportError(message: String(localized: "Choose a source outside WallpaperMachine’s managed library."))
@@ -223,7 +236,7 @@ actor WallpaperImportService {
         guard !id.contains("/"), isSafeRelativePath(id) else {
             throw ImportError(message: String(localized: "The folder name cannot be used as a library identifier."))
         }
-        if let linked, linked.expectedIDs[name] != id { throw POSIXError(.ESTALE) }
+        if let linked, linked.expected[name]?.libraryID != id { throw POSIXError(.ESTALE) }
         if isDirectory, name != id {
             report.recognizedWorkshopIDs[name] = id
             AppLog.info("import: \(name) is a copy of Workshop item \(id); filing it under that id")
@@ -242,6 +255,7 @@ actor WallpaperImportService {
             switch try resolveDuplicate(duplicates, candidate: candidate, isDirectory: isDirectory,
                                         imageExtension: imageExtension, installed: destination) {
             case .skip(let identical):
+                try linked?.verifySource(candidate)
                 report.skipped.append(name)
                 if identical {
                     report.identical.append(name)
@@ -291,6 +305,7 @@ actor WallpaperImportService {
 
         try validateProject(at: built)
         try Task.checkCancellation()
+        try linked?.verifySource(candidate)
         if linked != nil, isDirectory, Self.projectID(named: name, manifestAt: built) != id {
             throw POSIXError(.ESTALE)
         }

@@ -91,7 +91,7 @@ final class LinkedFolderCoordinatorTests: XCTestCase {
       sleep: { _ in try await Task.sleep(for: .seconds(3600)) },
       notifications: NotificationCenter())
     coordinator.installedIDs = { [unowned self] in installed }
-    coordinator.importer = { [unowned self] urls, _, _ in
+    coordinator.importer = { [unowned self] urls, _ in
       imported.append(urls.map(\.lastPathComponent))
       try await duringImport?()
       var report = WallpaperImportService.Report()
@@ -112,9 +112,11 @@ final class LinkedFolderCoordinatorTests: XCTestCase {
 
   private func contents(_ names: [String], size: Int64 = 10, fileIDs: [String: UInt64] = [:]) -> LinkedFolderScan {
     .contents(.init(folder: root.appendingPathComponent("Folder"), items: names.map {
-      LinkedFolderScan.Item(
+      var stamp = LinkedFolderStamp(size: size, modified: 1)
+      stamp.source = .init(volume: "test", linkID: fileIDs[$0] ?? UInt64(truncatingIfNeeded: $0.hashValue), birthSeconds: 1, birthNanoseconds: 0)
+      return LinkedFolderScan.Item(
         path: $0, libraryID: WallpaperImportService.libraryID(forSourceNamed: $0, isDirectory: false)!,
-        stamp: .init(size: size, modified: 1), fileID: fileIDs[$0])
+        stamp: stamp)
     }))
   }
 
@@ -268,12 +270,12 @@ final class LinkedFolderCoordinatorTests: XCTestCase {
     let destination = library.appendingPathComponent(id)
     try Data("first".utf8).write(to: source)
     let store = LibraryImportStore(library: library)
-    coordinator.importer = { [unowned self] urls, replacing, expected in
-      let report = try await store.importAndWait(urls, replacingOwned: replacing, expectedIDs: expected)
+    coordinator.importer = { [unowned self] urls, linked in
+      let report = try await store.importAndWait(urls, linked: linked)
       installed.formUnion(report.importedIDs)
       return report
     }
-    scanner.next = contents([name], size: 5)
+    scanner.next = LinkedFolderScanner.scanNow(at: folder)
     _ = try await link()
     await look()
     XCTAssertEqual(installed, [id])
@@ -283,7 +285,7 @@ final class LinkedFolderCoordinatorTests: XCTestCase {
                    "Manual deletion alone must not recreate the wallpaper, even with a stale library scan")
 
     try Data("second".utf8).write(to: source)
-    scanner.next = contents([name], size: 6)
+    scanner.next = LinkedFolderScanner.scanNow(at: folder)
     await look()
     await look()
     XCTAssertEqual(try Data(contentsOf: destination.appendingPathComponent(name)), Data("second".utf8))
@@ -311,7 +313,7 @@ final class LinkedFolderCoordinatorTests: XCTestCase {
     scanner.next = contents(["rain.mp4"])
     _ = try await link()
     var attempts = 0
-    coordinator.importer = { urls, _, _ in
+    coordinator.importer = { urls, _ in
       attempts += 1
       var report = WallpaperImportService.Report()
       for url in urls { report.recordFailure(CocoaError(.fileReadCorruptFile), source: url.lastPathComponent) }
