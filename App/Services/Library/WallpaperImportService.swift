@@ -60,16 +60,14 @@ actor WallpaperImportService {
             guard var settled = expected[candidate.lastPathComponent]?.stamp, let source = settled.source else { throw ChangedSource() }
             let folder = candidate.deletingLastPathComponent()
             if let base = settled.presetBase {
-                let beside = folder.appendingPathComponent(base.name)
                 if let sibling = base.sibling {
+                    let beside = folder.appendingPathComponent(base.name)
                     if checkingStamp, LinkedFolderScanner.stamp(at: beside, source: sibling.source)?.fingerprint != sibling.fingerprint {
                         throw ChangedSource()
                     }
                     guard LinkedFolderSourceIdentity.read(beside) == sibling.source else { throw ChangedSource() }
-                } else {
-                    guard LinkedFolderRemoval.isAbsent(beside) == true,
-                          LinkedFolderRemoval.isAbsent(folder.appendingPathComponent(".\(base.name).icloud")) == true
-                    else { throw ChangedSource() }
+                } else if !LinkedFolderScanner.canUseInstalledPresetBase(named: base.name, in: folder) {
+                    throw ChangedSource()
                 }
                 settled.presetBase = nil
             }

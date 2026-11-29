@@ -130,10 +130,10 @@ struct LinkedFolderScanner: LinkedFolderScanning {
             items = items.compactMap { item in
                 guard let dependency = dependencies[item.path] else { return item }
                 var item = item
-                if present.contains(dependency) {
-                    guard let base = stamps[dependency], let source = base.source, let fingerprint = base.fingerprint else { return nil }
+                if let base = stamps[dependency], let source = base.source, let fingerprint = base.fingerprint {
                     item.stamp.presetBase = .init(name: dependency, sibling: .init(source: source, fingerprint: fingerprint))
                 } else {
+                    guard !present.contains(dependency) || canUseInstalledPresetBase(named: dependency, in: folder) else { return nil }
                     item.stamp.presetBase = .init(name: dependency, sibling: nil)
                 }
                 return item
@@ -149,6 +149,17 @@ struct LinkedFolderScanner: LinkedFolderScanning {
         contents.hasUnverifiableSources = unverifiable
         contents.directoryVersion = version
         return .contents(contents)
+    }
+
+    static func canUseInstalledPresetBase(named name: String, in folder: URL) -> Bool {
+        guard LinkedFolderRemoval.isAbsent(folder.appendingPathComponent(".\(name).icloud")) == true else { return false }
+        let sibling = folder.appendingPathComponent(name, isDirectory: false)
+        var info = stat()
+        guard lstat(sibling.path, &info) == 0 else { return errno == ENOENT }
+        if info.st_mode & S_IFMT == S_IFLNK { return true }
+        guard info.st_mode & S_IFMT != S_IFDIR, info.st_flags & UInt32(SF_DATALESS) == 0,
+              let values = try? sibling.resourceValues(forKeys: [.ubiquitousItemDownloadingStatusKey]) else { return false }
+        return values.ubiquitousItemDownloadingStatus != .notDownloaded
     }
 
     static func stamp(at url: URL, source: LinkedFolderSourceIdentity, values: URLResourceValues? = nil) -> LinkedFolderStamp? {

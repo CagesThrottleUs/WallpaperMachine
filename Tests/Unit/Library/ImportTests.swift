@@ -699,6 +699,48 @@ final class ImportTests: XCTestCase {
         try assertAssembledPreset("200")
     }
 
+    func testLinkedPresetUsesInstalledBaseBesideAFileOrDirectorySymlink() async throws {
+        for symlink in [false, true] {
+            let folder = root.appendingPathComponent(symlink ? "linked-symlink" : "linked-file")
+            let source = folder.appendingPathComponent("200"), beside = folder.appendingPathComponent("100")
+            let managed = root.appendingPathComponent(symlink ? "managed-symlink/Library" : "managed-file/Library")
+            try preset(at: source)
+            try presetBase(at: managed.appendingPathComponent("100"))
+            if symlink {
+                try FileManager.default.createSymbolicLink(at: beside, withDestinationURL: source)
+            } else {
+                try Data([1]).write(to: beside)
+            }
+            let linked = try scanForImport(source)
+            let report = try await importer.importItems([source], into: managed, duplicates: .replaceChanged, linked: linked) { _ in }
+            XCTAssertEqual(report.importedIDs, ["200"])
+            XCTAssertEqual(try Data(contentsOf: managed.appendingPathComponent("200/index.html")), Data("<html></html>".utf8))
+        }
+    }
+
+    func testLinkedPresetWaitsWhenTheFileBesideItIsJoinedOrReplacedByAnEvictedBase() throws {
+        let folder = root.appendingPathComponent("linked")
+        let source = folder.appendingPathComponent("200"), beside = folder.appendingPathComponent("100")
+        try preset(at: source)
+        try presetBase(at: library.appendingPathComponent("100"))
+        try Data([1]).write(to: beside)
+        let linked = try scanForImport(source)
+        func assertWaits(line: UInt = #line) {
+            guard case .contents(let scan) = LinkedFolderScanner.scanNow(at: folder) else { return XCTFail("Root is readable", line: line) }
+            XCTAssertTrue(scan.present.contains("200"), line: line)
+            XCTAssertFalse(scan.items.contains { $0.path == "200" }, line: line)
+            XCTAssertThrowsError(try linked.verifySource(source, checkingStamp: true), line: line)
+        }
+        let placeholder = folder.appendingPathComponent(".100.icloud")
+        try Data().write(to: placeholder)
+        assertWaits()
+        try FileManager.default.removeItem(at: placeholder)
+        try FileManager.default.removeItem(at: beside)
+        try presetBase(at: beside)
+        try Data().write(to: beside.appendingPathComponent(".extra.dat.icloud"))
+        assertWaits()
+    }
+
     func testDownloadedPresetReusesAnInstalledBaseWithoutChangingIt() async throws {
         try presetBase(at: library.appendingPathComponent("100"))
         let original = try Data(contentsOf: library.appendingPathComponent("100/project.json"))

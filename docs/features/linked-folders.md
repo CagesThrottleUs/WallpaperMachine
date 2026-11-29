@@ -65,8 +65,10 @@ A look reads the folder's top level only (`LinkedFolderScanner`): every file the
 `project.json`). A project's stamp is its total size, its newest date and a digest of each
 file's relative path, size, date and file id, so two files swapping names count as a change.
 When a preset names a base project beside it, both directories must settle before import.
-Changing only the base also updates the preset. An unreadable or evicted sibling makes the
-preset wait; the installed base is used only if no sibling was present in the linked folder.
+Changing only that sibling also updates the preset. An unreadable or evicted sibling project
+makes the preset wait. If the name is absent or belongs to a local non-directory (including
+a symbolic link, which is not followed), the preset uses the installed base instead. The
+installed base is copied at import time: changing it alone does not update the linked preset.
 A project copied from the Workshop under another name gets the id its manifest names, as the
 import gives it. Hidden files, links and other files are skipped; subfolders that are not
 projects are not entered. Every name the folder lists counts as present, even when it cannot
