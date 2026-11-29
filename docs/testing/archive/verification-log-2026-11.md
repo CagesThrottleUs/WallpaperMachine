@@ -9,6 +9,15 @@ level.
 These are historical results about the trees they were taken on. They are not
 evidence about the current tree and must never be cited as such.
 
+## 2026-11-26 — Prewarm the optimized Xcode compiler outside the release path
+
+- The five successful Version runs v1.11.1–v1.15.0 had a median elapsed time of 24m16s. For v1.15.0, Xcode took 11m19s; about five minutes waiting for the macOS runner and 1m41s for packaging/notarization are not addressed by a compiler cache.
+- Headless arm64 replay on Xcode 27.2 beta (27B5019j), using the workflow's warm and unpack commands, existing renderer archive and pinned Sparkle dependency, and fresh DerivedData each time: cold Release 221.1s (0/174 hits); a version, history and public-key change restored all 174 jobs in 9.6s. The 174.3 MiB snapshot unpacked in 1s locally; no GitHub transfer or runner queue was measured.
+- One Swift edit in a disposable copy of the extension caused one miss: 173 hits, 16.5s. Checked the linked extension for the new and not the old string; checked the new marketing/build versions in both plists, the current public key, feed URL, bundled changelog and fresh ad-hoc code signatures. Neither build used a cached app.
+- Ran the unpack step with a damaged archive: no compiler directory was handed to Build. Exercised legacy, cold Sparkle and warm Sparkle build arguments, identical keys across version bumps and separate prefixes across Xcode builds. Actionlint and shellcheck accepted the changed workflow paths with actionlint 1.7.12's known exception for the unchanged publish concurrency option (queue: max).
+- python3 scripts/test.py --serial (the hosted native CI mode): all 747 Python tests and 5,408 native tests passed; 70 native cases skipped. Two preceding parallel runs failed different pre-existing timer-order, GPU sampling and SteamCMD fixture PID assertions; the timer-order case also passed in isolation. No assertion, selector, signing or publication gate was changed to get a pass.
+- A hosted macOS 15/Xcode 26.3 warm-up, nonpublishing signing/notarization rehearsal, and end-to-end hosted timings still require the workflow changes on GitHub; no release or tag was created.
+
 ## 2026-11-26 — Signed Sparkle software updates
 
 - python3 scripts/test.py: all Python modules passed; 5,408 native tests passed, 0 failed, 70 skipped. The first run hit Git maintenance during temporary repository cleanup; the passing run disabled automatic Git maintenance for the test process only.
