@@ -25,6 +25,14 @@ and moves whatever falls past ten verbatim into a monthly file under
 [archive/](archive/); promote anything durable before it goes. Editing an
 entry's recorded result is not allowed.
 
+## 2026-11-29 — Linked presets and renamed sources
+
+- Three preset regression tests failed before the fix: a changing sibling base could be copied, a late sibling could replace the installed fallback, and base-only edits did not settle the preset again.
+- Planner regressions reproduced missed departures after deleting a renamed backup and blocked updates beside a differently cased library sibling.
+- The focused run of ImportTests, LinkedFolderScannerTests, LinkedFolderPlannerTests and LinkedFolderCoordinatorTests passed all 165 tests.
+- Full gate: `python3 scripts/test.py` passed 37 Python modules and 5,558 native tests, 0 failed, 70 skipped; one runtime warning.
+- The tests used temporary files and a simulated case-sensitive installed-ID set; no live iCloud, physical remount, desktop UI or Release build.
+
 ## 2026-11-29 — Linked updates across renames, cloud eviction and in-place edits
 
 - 178 targeted native tests passed across the scanner, planner, coordinator, importer, FSEvents watcher and panel removal suites.
@@ -93,10 +101,3 @@ Settings → Library & Steam → Linked folders: import what a folder gains, opt
 - Ran the unpack step with a damaged archive: no compiler directory was handed to Build. Exercised legacy, cold Sparkle and warm Sparkle build arguments, identical keys across version bumps and separate prefixes across Xcode builds. Actionlint and shellcheck accepted the changed workflow paths with actionlint 1.7.12's known exception for the unchanged publish concurrency option (queue: max).
 - python3 scripts/test.py --serial (the hosted native CI mode): all 747 Python tests and 5,408 native tests passed; 70 native cases skipped. Two preceding parallel runs failed different pre-existing timer-order, GPU sampling and SteamCMD fixture PID assertions; the timer-order case also passed in isolation. No assertion, selector, signing or publication gate was changed to get a pass.
 - A hosted macOS 15/Xcode 26.3 warm-up, nonpublishing signing/notarization rehearsal, and end-to-end hosted timings still require the workflow changes on GitHub; no release or tag was created.
-
-## 2026-11-26 — Signed Sparkle software updates
-
-- python3 scripts/test.py: all Python modules passed; 5,408 native tests passed, 0 failed, 70 skipped. The first run hit Git maintenance during temporary repository cleanup; the passing run disabled automatic Git maintenance for the test process only.
-- An isolated Sparkle 2.10 host with disposable Ed25519 keys discovered the signed update without fetching the archive, retried a 502 once at the alternate endpoint, and rejected a modified feed without a retry.
-- Focused Release tooling checks include signed appcast/ZIP verification and rejecting tampering; the legacy DMG manifest still resolves from both GitHub repository names. Debug packaging preflight passed with existing local Homebrew macOS-floor and crc-catalog notice warnings.
-- Companion website: nine Worker route tests, typecheck and build passed. No desktop installation/restart, Release build, notarization, deployment or publication. Configure the dedicated Actions signing key pair and deploy the update routes before shipping.
