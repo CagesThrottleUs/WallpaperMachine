@@ -28,21 +28,19 @@ struct LinkedFolderRemoval: Sendable {
     let directoryVersion: LinkedFolderDirectoryVersion?
     let departures: [String: [String]]
     let replacements: Set<String>
+    private let importedNames: [String: String]?
+    private let readableSources: Set<LinkedFolderSourceIdentity>
     let destinations: [String: LinkedFolderDestinationIdentity]
 
     init(link: LinkedFolder, scan: LinkedFolderScan.Contents) {
         folder = scan.folder
         sourceRoot = link.sourceRoot
         directoryVersion = !scan.hasUnidentifiedSources && scan.sourceRoot == sourceRoot ? scan.directoryVersion : nil
-        var names = Dictionary(grouping: link.record.entries.filter { $0.owned && $0.state == .leaving },
-                               by: \.libraryID).mapValues { $0.map(\.path) }
+        departures = Dictionary(grouping: link.record.entries.filter { $0.owned && $0.state == .leaving },
+                                by: \.libraryID).mapValues { $0.map(\.path) }
         replacements = scan.eligibleReplacements(in: link.record)
-        for id in replacements {
-            if let name = link.record.importedNames?[id], !scan.present.contains(name) {
-                names[id, default: []].append(name)
-            }
-        }
-        departures = names
+        importedNames = link.record.importedNames
+        readableSources = replacements.isEmpty ? [] : Set(scan.items.compactMap(\.stamp.source))
         destinations = link.destinations ?? [:]
     }
 
@@ -56,12 +54,21 @@ struct LinkedFolderRemoval: Sendable {
     }
 
     func departedNamesAreAbsent(_ id: String) -> Bool {
-        guard let names = departures[id] else { return replacements.contains(id) }
-        return names.allSatisfy { name in
-            guard !name.isEmpty, !name.contains("/"), name != ".", name != ".." else { return false }
-            return Self.isAbsent(folder.appendingPathComponent(name)) == true
-                && Self.isAbsent(folder.appendingPathComponent(".\(name).icloud")) == true
+        if let names = departures[id], !names.allSatisfy({ Self.originalAllowsTrash($0, in: folder) }) { return false }
+        if replacements.contains(id), let name = importedNames?[id] {
+            return Self.originalAllowsTrash(name, in: folder, readableSources: readableSources)
         }
+        return departures[id] != nil || replacements.contains(id)
+    }
+
+    static func originalAllowsTrash(_ name: String, in folder: URL, readableSources: Set<LinkedFolderSourceIdentity> = []) -> Bool {
+        guard !name.isEmpty, !name.contains("/"), !name.utf8.contains(0), name != ".", name != "..",
+              isAbsent(folder.appendingPathComponent(".\(name).icloud")) == true else { return false }
+        let original = folder.appendingPathComponent(name)
+        guard let absent = isAbsent(original) else { return false }
+        if absent { return true }
+        guard !readableSources.isEmpty, let object = LinkedFolderSourceIdentity.read(original) else { return false }
+        return readableSources.contains(object)
     }
 
     static func isAbsent(_ url: URL) -> Bool? {

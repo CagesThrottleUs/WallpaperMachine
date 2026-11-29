@@ -155,6 +155,58 @@ final class PanelLibraryRemovalTests: PanelTestCase {
     }
   }
 
+  func testCaseRenamedProjectAllowsTrashOnlyWhenItsNewWorkshopIDIsReadable() async throws {
+    try await withApplyingPanel { panel, _, _ in
+      let files = FileManager.default
+      let source = panel.root.appendingPathComponent("linked", isDirectory: true)
+      let original = source.appendingPathComponent("a", isDirectory: true)
+      let renamed = source.appendingPathComponent("A", isDirectory: true)
+      try files.createDirectory(at: original, withIntermediateDirectories: true)
+      try Data("{}".utf8).write(to: original.appendingPathComponent("project.json"))
+      func contents(_ record: LinkedFolderRecord = .init()) throws -> LinkedFolderScan.Contents {
+        guard case .contents(let scan) = LinkedFolderScanner.scanNow(at: source, importedNames: record.importedNames) else { throw Refused() }
+        return scan
+      }
+      let first = try contents()
+      let old = try XCTUnwrap(first.items.first)
+      XCTAssertEqual(old.libraryID, "a")
+      var link = LinkedFolder(path: source.path, sourceRoot: first.sourceRoot, mirrorsDeletions: true)
+      LinkedFolderPlanner.recordImport(old, importedID: old.libraryID, owned: true, mirrorsDeletions: true, in: &link.record)
+      let staging = source.appendingPathComponent("intermediate")
+      try files.moveItem(at: original, to: staging)
+      try files.moveItem(at: staging, to: renamed)
+      let manifest = renamed.appendingPathComponent("project.json")
+      let newManifest = Data(#"{"workshopid":"920"}"#.utf8)
+      try newManifest.write(to: manifest)
+      let scan = try contents()
+      let replacement = try XCTUnwrap(scan.items.first)
+      XCTAssertEqual(replacement.path, "A")
+      XCTAssertEqual(replacement.libraryID, "920")
+      link.record = LinkedFolderPlanner.plan(record: link.record, scan: .contents(scan), mirrorsDeletions: true, installed: ["a"]).record
+      LinkedFolderPlanner.recordImport(replacement, importedID: replacement.libraryID, owned: true, mirrorsDeletions: true,
+                                       in: &link.record)
+      XCTAssertEqual(link.record.pendingRemovals, ["a"])
+      link.destinations = ["a": try XCTUnwrap(LinkedFolderDestinationIdentity.read(panel.library.appendingPathComponent("a")))]
+      if files.fileExists(atPath: original.path) {
+        try Data("{".utf8).write(to: manifest)
+        let incomplete = try contents(link.record)
+        XCTAssertFalse(incomplete.eligibleReplacements(in: link.record).contains("a"))
+        XCTAssertFalse(LinkedFolderRemoval(link: link, scan: incomplete).sourceStillAllowsTrash("a"))
+        try newManifest.write(to: manifest)
+      }
+      var moved: [String] = []
+      panel.controller.recycleWallpaperFolder = { url in
+        try files.moveItem(at: url, to: panel.root.appendingPathComponent("retired-a"))
+        moved.append(url.lastPathComponent)
+      }
+      let removal = LinkedFolderRemoval(link: link, scan: try contents(link.record))
+      let result = await panel.controller.removeLinkedFolderWallpapers(["a"], removal: removal) { ["a"] }
+      XCTAssertEqual(moved, ["a"])
+      XCTAssertEqual(result.retired, ["a"])
+      XCTAssertTrue(files.fileExists(atPath: manifest.path))
+    }
+  }
+
   func testCleanupRetriesOnlyFailedStoresAndLeavesAReinstallationAlone() async throws {
     try await withApplyingPanel { panel, _, _ in
       let files = FileManager.default

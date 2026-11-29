@@ -135,9 +135,11 @@ This protects a file put back before the watcher delivers its event. A renamed a
 file can still replace its old wallpaper: the new name is expected to be present. The link
 also remembers the source name under which it imported the old copy. If a project returns
 there with an incomplete manifest or an evicted asset, the old copy is kept until the link
-can identify the project. For older records without that name, an unidentifiable project
-defers queued replacement removals. On a
-case-sensitive library volume a wallpaper whose id differs only in case is never reclaimed,
+can identify the project. On a case-insensitive source volume, a change in spelling alone
+does not strand the old copy: the old path must resolve to the same object the scan
+identified under the new name and library id. For older records without that name, an
+unidentifiable project defers queued replacement removals. On a case-sensitive library
+volume a wallpaper whose id differs only in case is never reclaimed,
 replaced or removed by a link. A record that could not be read is read again at the next edit.
 
 If an import finishes but its ownership record cannot be saved, Settings shows the error.

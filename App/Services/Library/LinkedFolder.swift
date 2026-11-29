@@ -130,6 +130,7 @@ enum LinkedFolderScan: Equatable, Sendable {
         /// evicted to a `.name.icloud` placeholder, a project folder whose contents cannot be read.
         /// A recorded file whose name is here is never taken for deleted.
         var present: Set<String>
+        var unreadableOriginalNames: Set<String> = []
         var directoryVersion: LinkedFolderDirectoryVersion?
         var sourceRoot: LinkedFolderSourceIdentity?
         var identities: [String: LinkedFolderSourceIdentity]
@@ -142,7 +143,7 @@ enum LinkedFolderScan: Equatable, Sendable {
             guard !record.pendingRemovals.isEmpty, !hasUnidentifiedSources else { return [] }
             let readable = Set(items.map(\.path))
             let liveIDs = Set(items.map { $0.libraryID.lowercased() })
-            let unclassified = present.subtracting(readable)
+            let unclassified = present.subtracting(readable).union(unreadableOriginalNames)
             let unknownLegacySource = !identities.keys.allSatisfy(readable.contains)
             return Set(record.pendingRemovals.filter { id in
                 guard !liveIDs.contains(id.lowercased()) else { return false }

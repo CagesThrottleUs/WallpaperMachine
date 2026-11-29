@@ -65,7 +65,7 @@ struct LinkedFolderScanner: LinkedFolderScanning {
 
     static func scanNow(_ folder: LinkedFolder, listNames: (String) throws -> [String]) -> LinkedFolderScan {
         guard let expected = folder.sourceRoot, let url = Self.resolve(folder) else { return .unavailable }
-        let scan = scanNow(at: url, expecting: expected, listNames: listNames)
+        let scan = scanNow(at: url, expecting: expected, importedNames: folder.record.importedNames, listNames: listNames)
         guard case .unavailable = scan, folder.bookmark != nil, let moved = resolve(folder), moved.path != url.path,
               LinkedFolderDirectoryVersion.read(moved) != nil, LinkedFolderSourceIdentity.read(moved) == expected
         else { return scan }
@@ -83,6 +83,7 @@ struct LinkedFolderScanner: LinkedFolderScanning {
     }
 
     static func scanNow(at folder: URL, expecting expected: LinkedFolderSourceIdentity? = nil,
+                        importedNames: [String: String]? = nil,
                         listNames: (String) throws -> [String] = FileManager.default.contentsOfDirectory(atPath:)) -> LinkedFolderScan {
         guard let version = LinkedFolderDirectoryVersion.read(folder),
               let root = LinkedFolderSourceIdentity.read(folder), expected == nil || root == expected,
@@ -147,10 +148,17 @@ struct LinkedFolderScanner: LinkedFolderScanning {
                 return item
             }
         }
+        var contents = LinkedFolderScan.Contents(folder: folder, items: items, alsoPresent: present, identities: identities)
+        if let importedNames, present.count > items.count {
+            let readable = Set(items.compactMap(\.stamp.source))
+            for name in Set(importedNames.values).subtracting(present)
+            where !LinkedFolderRemoval.originalAllowsTrash(name, in: folder, readableSources: readable) {
+                contents.unreadableOriginalNames.insert(name)
+            }
+        }
         guard let currentVersion = LinkedFolderDirectoryVersion.read(folder),
               LinkedFolderSourceIdentity.read(folder) == root else { return .unavailable }
         guard currentVersion == version else { return .changedDuringScan }
-        var contents = LinkedFolderScan.Contents(folder: folder, items: items, alsoPresent: present, identities: identities)
         contents.excludedSources = excludedSources
         contents.sourceRoot = root
         contents.placeholders = placeholders
