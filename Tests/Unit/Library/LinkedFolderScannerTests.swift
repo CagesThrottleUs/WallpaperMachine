@@ -314,6 +314,20 @@ final class LinkedFolderScannerTests: XCTestCase {
     XCTAssertEqual(try look(&record, installed: installed).imports.map(\.path), ["rain.mp4"])
   }
 
+  func testDeletingExcludedBackupMirrorsOnlyTheActualDeparture() throws {
+    let original = folder.appendingPathComponent("rain.mp4")
+    let backup = folder.appendingPathComponent("rain.bak")
+    try Data([1]).write(to: original)
+    var record = try ownedRecord()
+    let installed = Set(record.entries.map(\.libraryID))
+    try FileManager.default.moveItem(at: original, to: backup)
+    XCTAssertEqual(try look(&record, installed: installed).removals, [])
+    try FileManager.default.removeItem(at: backup)
+    let kept = LinkedFolderPlanner.plan(record: record, scan: .contents(try contents()), mirrorsDeletions: false, installed: installed)
+    XCTAssertEqual(LinkedFolderPlanner.plan(record: kept.record, scan: .contents(try contents()), mirrorsDeletions: true, installed: installed).removals, [])
+    XCTAssertEqual(try look(&record, installed: installed).removals, ["local-rain.mp4"])
+  }
+
   func testHiddenAndUnsupportedBackupsCannotClaimVisibleReplacements() throws {
     let files = FileManager.default
     let visible = ["rain.mp4", "snow.mp4"].map { folder.appendingPathComponent($0) }

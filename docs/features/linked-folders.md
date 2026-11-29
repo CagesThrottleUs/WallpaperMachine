@@ -110,7 +110,9 @@ placeholder): a recorded file is taken for deleted only when its name is gone.
 Files are followed by identity before their name: two files that swap names keep their own
 wallpapers. A renamed project whose identity can be read keeps its wallpaper even while its
 contents are unreadable. A hidden or unsupported backup does not claim the wallpaper: a
-replacement at the original name updates it after two stable looks. If one file takes the
+replacement at the original name updates it after two stable looks. If no replacement
+arrives, renaming the source to a backup does not trash the wallpaper; deleting the backup
+later counts as a departure under the current Mirror deletions setting. If one file takes the
 name of another that was deleted, the surviving file keeps its own wallpaper and metadata.
 The displaced wallpaper stays in the library but is no longer owned by the link. Renamed and
 changed files that replace many of a link's wallpapers at once are held for **Move to Trash**

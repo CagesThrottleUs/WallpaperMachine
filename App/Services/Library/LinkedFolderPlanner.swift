@@ -94,6 +94,8 @@ enum LinkedFolderPlanner {
                 } else {
                     kept.append(entry)
                 }
+            } else if let source = entry.stamp.source, contents.excludedSources.contains(source) {
+                kept.append(entry)
             } else if contents.hasUnidentifiedSources {
                 entries.append(entry)
             } else if let source = entry.stamp.source, linkIDs[source.volume]?.contains(source.linkID) != true {
