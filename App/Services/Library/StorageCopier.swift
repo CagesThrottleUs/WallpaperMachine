@@ -13,12 +13,14 @@ final class StorageCopier {
     /// Whether an entry that disappears while it is read is skipped rather than failing the copy.
     private let tolerant: Bool
     private let onProgress: (Int64) -> Void
+    private let didCreateDirectory: ((URL, URL) -> Void)?
     private var reported: Int64 = 0
     /// Progress is passed on in steps of this many bytes, not once per chunk `copyfile` writes.
     private static let reportStep: Int64 = 8 * 1024 * 1024
 
-    init(tolerant: Bool, onProgress: @escaping (Int64) -> Void = { _ in }) {
+    init(tolerant: Bool, didCreateDirectory: ((URL, URL) -> Void)? = nil, onProgress: @escaping (Int64) -> Void = { _ in }) {
         self.tolerant = tolerant
+        self.didCreateDirectory = didCreateDirectory
         self.onProgress = onProgress
     }
 
@@ -34,7 +36,7 @@ final class StorageCopier {
         }
         switch info.st_mode & S_IFMT {
         case S_IFDIR:
-            try ensureDirectory(destination)
+            if try ensureDirectory(destination) { didCreateDirectory?(source, destination) }
             let names: [String]
             do {
                 names = try FileManager.default.contentsOfDirectory(atPath: source.path)
@@ -90,13 +92,20 @@ final class StorageCopier {
             && info.st_mtimespec.tv_nsec / 1000 == source.st_mtimespec.tv_nsec / 1000
     }
 
-    private func ensureDirectory(_ url: URL) throws {
+    private func ensureDirectory(_ url: URL) throws -> Bool {
         var info = stat()
         if lstat(url.path, &info) == 0 {
-            if info.st_mode & S_IFMT == S_IFDIR { return }
+            if info.st_mode & S_IFMT == S_IFDIR { return false }
             try FileManager.default.removeItem(at: url)
         }
-        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        if mkdir(url.path, 0o777) == 0 { return true }
+        if errno == ENOENT {
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            if mkdir(url.path, 0o777) == 0 { return true }
+        }
+        let code = errno
+        if code == EEXIST, lstat(url.path, &info) == 0, info.st_mode & S_IFMT == S_IFDIR { return false }
+        throw Self.failure(code, url)
     }
 
     private func removeIfPresent(_ url: URL) throws {

@@ -85,7 +85,7 @@ enum ClientPaths {
     static var automationStatusURL: URL { supportURL.appendingPathComponent("status.json") }
     /// The folders the library follows and what each link imported (docs/features/linked-folders.md).
     /// Local to this Mac: backups and sync folders leave it out.
-    static var linkedFoldersURL: URL { supportURL.appendingPathComponent("LinkedFolders.json") }
+    static var linkedFoldersURL: URL { supportURL.appendingPathComponent(LinkedFolderStore.fileName) }
     /// A wallpaper's saved settings file: its properties, framing and engine options.
     static func wallpaperSettingsURL(wallpaperID: String) -> URL {
         supportURL.appendingPathComponent("wallpapers", isDirectory: true).appendingPathComponent(wallpaperID + ".json")
