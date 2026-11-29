@@ -125,28 +125,28 @@ enum LinkedFolderPlanner {
             if entry.stamp.source != item.stamp.source {
                 entry.stamp = unsettled(item)
             }
+            let key = item.libraryID.lowercased()
+            let sameTarget = key == entry.libraryID.lowercased()
             if item.stamp == entry.stamp {
                 next.pending[item.path] = nil
                 next.failed[item.path] = nil
             } else if !entry.owned {
                 // Never copied over an item this link did not import.
                 entry.stamp = item.stamp
-            } else if item.libraryID != entry.libraryID,
-                      installed.contains(item.libraryID)
-                        || (item.libraryID.lowercased() != entry.libraryID.lowercased()
-                            && (installedKeys.contains(item.libraryID.lowercased()) || claimed.contains(item.libraryID.lowercased()))) {
+            } else if (!sameTarget && (installedKeys.contains(key) || claimed.contains(key)))
+                        || (sameTarget && !installed.contains(entry.libraryID) && installed.contains(item.libraryID)) {
                 // Renamed and changed onto an id another wallpaper has (on a case-sensitive volume,
                 // also one that differs only in case): never imported over it.
                 next.pending[item.path] = nil
-            } else if reserved.contains(item.libraryID.lowercased()) {
+            } else if reserved.contains(key) {
                 plan.needsRecheck = true
             } else if settled(item, in: &next, plan: &plan) {
                 var target = item
-                if entry.libraryID.lowercased() == item.libraryID.lowercased() {
+                if sameTarget {
                     target.libraryID = entry.libraryID
                 }
                 plan.imports.append(target)
-                reserved.insert(item.libraryID.lowercased())
+                reserved.insert(key)
             }
             entries.append(entry)
         }

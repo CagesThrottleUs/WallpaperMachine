@@ -320,6 +320,18 @@ final class LinkedFolderPlannerTests: XCTestCase {
     XCTAssertEqual(LinkedFolderPlanner.dueRemovals(imported, installed: [after.libraryID]), [])
   }
 
+  func testCaseOnlyRenameAndEditTargetsOwnedDirectoryBesideExactSibling() {
+    let before = item("rain.mp4", fileID: 42)
+    let after = item("Rain.mp4", size: 300, modified: 5, fileID: 42)
+    let installed: Set<String> = [before.libraryID, after.libraryID]
+    let first = plan(LinkedFolderRecord(entries: [entry(before)]), scan([after]), mirror: true, installed: installed)
+    let settled = plan(first.record, scan([after]), mirror: true, installed: installed)
+    var ownedTarget = after
+    ownedTarget.libraryID = before.libraryID
+    XCTAssertEqual(settled.imports, [ownedTarget])
+    XCTAssertEqual(settled.removals, [])
+  }
+
   func testDeletedFileKeepsItsWallpaperWithoutMirrorDeletions() {
     let rain = item("rain.mp4")
     let snow = item("snow.mp4")

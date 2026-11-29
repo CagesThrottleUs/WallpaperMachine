@@ -103,9 +103,9 @@ placeholder): a recorded file is taken for deleted only when its name is gone.
   with the library.
   An already installed Workshop item, hand import or another link's copy is left alone. Ids are
   reserved without case: a file renamed only in case updates its existing library directory
-  under the original spelling, even on a case-sensitive disk. On a
-  case-sensitive library volume a file whose name differs only in case from an installed
-  wallpaper is left for a hand import rather than risk claiming the other one.
+  under the original spelling, even if a separate directory matches the new spelling on a
+  case-sensitive disk. A file with no owned directory cannot claim another wallpaper just
+  because their ids differ only in case.
 
 Files are followed by identity before their name: two files that swap names keep their own
 wallpapers. A renamed project whose identity can be read keeps its wallpaper even while its
