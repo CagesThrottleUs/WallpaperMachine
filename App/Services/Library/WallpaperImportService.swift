@@ -236,8 +236,14 @@ actor WallpaperImportService {
         guard !id.contains("/"), isSafeRelativePath(id) else {
             throw ImportError(message: String(localized: "The folder name cannot be used as a library identifier."))
         }
-        if let linked, linked.expected[name]?.libraryID != id { throw POSIXError(.ESTALE) }
-        if isDirectory, name != id {
+        let sourceID = id
+        if let linked {
+            guard let target = linked.expected[name]?.libraryID,
+                  target == sourceID || (target.lowercased() == sourceID.lowercased() && linked.replacingOwned[target] != nil)
+            else { throw POSIXError(.ESTALE) }
+            id = target
+        }
+        if isDirectory, name != sourceID {
             report.recognizedWorkshopIDs[name] = id
             AppLog.info("import: \(name) is a copy of Workshop item \(id); filing it under that id")
         }
@@ -306,7 +312,7 @@ actor WallpaperImportService {
         try validateProject(at: built)
         try Task.checkCancellation()
         try linked?.verifySource(candidate)
-        if linked != nil, isDirectory, Self.projectID(named: name, manifestAt: built) != id {
+        if linked != nil, isDirectory, Self.projectID(named: name, manifestAt: built) != sourceID {
             throw POSIXError(.ESTALE)
         }
         let publishedIdentity: LinkedFolderDestinationIdentity?

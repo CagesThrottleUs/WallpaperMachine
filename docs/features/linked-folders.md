@@ -98,7 +98,8 @@ placeholder): a recorded file is taken for deleted only when its name is gone.
   verified. A hand-installed replacement does not acquire ownership just because it moved
   with the library.
   An already installed Workshop item, hand import or another link's copy is left alone. Ids are
-  compared without case throughout: a file renamed only in case keeps its wallpaper, and on a
+  reserved without case: a file renamed only in case updates its existing library directory
+  under the original spelling, even on a case-sensitive disk. On a
   case-sensitive library volume a file whose name differs only in case from an installed
   wallpaper is left for a hand import rather than risk claiming the other one.
 

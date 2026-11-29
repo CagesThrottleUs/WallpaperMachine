@@ -60,7 +60,7 @@ final class LinkedFolderPlannerTests: XCTestCase {
   func testImportedFileIsRecordedAndNotImportedAgain() {
     let rain = item("rain.mp4")
     var record = LinkedFolderRecord()
-    LinkedFolderPlanner.recordImport(rain, importedID: rain.libraryID, owned: true, mirrorsDeletions: false, installedBefore: [], in: &record)
+    LinkedFolderPlanner.recordImport(rain, importedID: rain.libraryID, owned: true, mirrorsDeletions: false, in: &record)
     XCTAssertEqual(record.entries, [entry(rain)])
     XCTAssertEqual(record.pending, [:])
 
@@ -117,7 +117,7 @@ final class LinkedFolderPlannerTests: XCTestCase {
 
     var imported = settled.record
     LinkedFolderPlanner.recordImport(
-      after, importedID: after.libraryID, owned: true, mirrorsDeletions: true, installedBefore: [before.libraryID], in: &imported)
+      after, importedID: after.libraryID, owned: true, mirrorsDeletions: true, in: &imported)
     XCTAssertEqual(imported.entries.map(\.libraryID), [after.libraryID])
     XCTAssertEqual(imported.pendingRemovals, [before.libraryID])
     XCTAssertEqual(LinkedFolderPlanner.dueRemovals(imported, installed: [before.libraryID, after.libraryID]), [before.libraryID])
@@ -170,7 +170,7 @@ final class LinkedFolderPlannerTests: XCTestCase {
 
     // The first fails: the second is still imported.
     var failed = settled.record
-    LinkedFolderPlanner.recordImport(upper, importedID: nil, owned: false, mirrorsDeletions: false, installedBefore: [], in: &failed)
+    LinkedFolderPlanner.recordImport(upper, importedID: nil, owned: false, mirrorsDeletions: false, in: &failed)
     var next = plan(failed, scan([upper, lower]), mirror: false, installed: [])
     if next.imports.isEmpty { next = plan(next.record, scan([upper, lower]), mirror: false, installed: []) }
     XCTAssertEqual(next.imports, [lower])
@@ -187,12 +187,12 @@ final class LinkedFolderPlannerTests: XCTestCase {
     XCTAssertTrue(settled.needsRecheck)
     var failed = settled.record
     LinkedFolderPlanner.recordImport(changed, importedID: nil, owned: false, mirrorsDeletions: false,
-                                     installedBefore: installed, in: &failed)
+                                     in: &failed)
     XCTAssertEqual(plan(failed, contents, installed: installed).imports, [new])
 
     var succeeded = settled.record
     LinkedFolderPlanner.recordImport(changed, importedID: changed.libraryID, owned: true, mirrorsDeletions: false,
-                                     installedBefore: installed, in: &succeeded)
+                                     in: &succeeded)
     let after = plan(succeeded, contents, installed: installed.union([changed.libraryID]))
     XCTAssertEqual(after.imports, [])
     XCTAssertFalse(after.needsRecheck)
@@ -210,12 +210,12 @@ final class LinkedFolderPlannerTests: XCTestCase {
     XCTAssertTrue(settled.needsRecheck)
     var failed = settled.record
     LinkedFolderPlanner.recordImport(first, importedID: nil, owned: false, mirrorsDeletions: false,
-                                     installedBefore: installed, in: &failed)
+                                     in: &failed)
     XCTAssertEqual(plan(failed, contents, installed: installed).imports, [second])
 
     var succeeded = settled.record
     LinkedFolderPlanner.recordImport(first, importedID: first.libraryID, owned: true, mirrorsDeletions: false,
-                                     installedBefore: installed, in: &succeeded)
+                                     in: &succeeded)
     let after = plan(succeeded, contents, installed: installed.union([first.libraryID]))
     XCTAssertEqual(after.imports, [])
     XCTAssertFalse(after.needsRecheck)
@@ -271,8 +271,8 @@ final class LinkedFolderPlannerTests: XCTestCase {
     let renamed = item("Rain.mp4", size: 300, modified: 5, fileID: 42)
     var record = LinkedFolderRecord(entries: [.init(path: "Rain.mp4", libraryID: "local-rain.mp4",
                                                     stamp: item("rain.mp4", fileID: 42).stamp, owned: true)])
-    LinkedFolderPlanner.recordImport(renamed, importedID: renamed.libraryID, owned: true, mirrorsDeletions: true,
-                                     installedBefore: ["local-rain.mp4"], in: &record)
+    LinkedFolderPlanner.recordImport(renamed, importedID: "local-rain.mp4", owned: true, mirrorsDeletions: true,
+                                     in: &record)
     XCTAssertEqual(record.entries.map(\.libraryID), ["local-rain.mp4"])
     XCTAssertEqual(record.pendingRemovals, [])
     record.entries[0].state = .leaving
@@ -309,11 +309,13 @@ final class LinkedFolderPlannerTests: XCTestCase {
     let after = item("Rain.mp4", size: 300, modified: 5, fileID: 42)
     record = plan(record, scan([after]), mirror: true, installed: [before.libraryID]).record
     let settled = plan(record, scan([after]), mirror: true, installed: [before.libraryID])
-    XCTAssertEqual(settled.imports, [after])
+    var target = after
+    target.libraryID = before.libraryID
+    XCTAssertEqual(settled.imports, [target])
 
     var imported = settled.record
     LinkedFolderPlanner.recordImport(
-      after, importedID: after.libraryID, owned: true, mirrorsDeletions: true, installedBefore: [before.libraryID], in: &imported)
+      after, importedID: target.libraryID, owned: true, mirrorsDeletions: true, in: &imported)
     XCTAssertEqual(imported.pendingRemovals, [])
     XCTAssertEqual(LinkedFolderPlanner.dueRemovals(imported, installed: [after.libraryID]), [])
   }
@@ -441,7 +443,7 @@ final class LinkedFolderPlannerTests: XCTestCase {
   func testFailedImportIsNotRetriedUntilTheFileChanges() {
     let broken = item("broken.mp4")
     var record = LinkedFolderRecord()
-    LinkedFolderPlanner.recordImport(broken, importedID: nil, owned: false, mirrorsDeletions: false, installedBefore: [], in: &record)
+    LinkedFolderPlanner.recordImport(broken, importedID: nil, owned: false, mirrorsDeletions: false, in: &record)
 
     let same = plan(record, scan([broken]))
     XCTAssertEqual(same.imports, [])
@@ -483,7 +485,7 @@ final class LinkedFolderPlannerTests: XCTestCase {
     // The import filed a project under its manifest's Workshop id, already installed.
     let copy = LinkedFolderScan.Item(path: "My Copy", libraryID: "My Copy", stamp: .init(size: 1, modified: 1))
     var record = LinkedFolderRecord()
-    LinkedFolderPlanner.recordImport(copy, importedID: "123456", owned: false, mirrorsDeletions: true, installedBefore: ["123456"], in: &record)
+    LinkedFolderPlanner.recordImport(copy, importedID: "123456", owned: false, mirrorsDeletions: true, in: &record)
     XCTAssertEqual(record.entries.map(\.owned), [false])
 
     let gone = plan(record, scan([]), mirror: true, installed: ["123456"])
@@ -596,7 +598,7 @@ final class LinkedFolderPlannerTests: XCTestCase {
 
     var record = before.record
     LinkedFolderPlanner.recordImport(changed, importedID: changed.libraryID, owned: true, mirrorsDeletions: true,
-                                     installedBefore: installedBefore, in: &record)
+                                     in: &record)
     let installed = installedBefore.union([changed.libraryID])
     let held = LinkedFolderPlanner.holdMassRemovals(in: &record)
     XCTAssertEqual(Set(held), Set([items[0].libraryID] + old))

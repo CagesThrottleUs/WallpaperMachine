@@ -291,13 +291,13 @@ final class LinkedFolderCoordinator {
             if contents.folder.path != folder.path { folder.path = contents.folder.path }
         }
         startWatching(id, at: contents.folder)
-        if !plan.imports.isEmpty { await runImports(plan.imports, from: contents.folder, installedBefore: installed, for: id) }
+        if !plan.imports.isEmpty { await runImports(plan.imports, from: contents.folder, for: id) }
         await runRemovals(for: id, scan: contents, unchangedSince: changesAtScan)
         if plan.needsRecheck { recheck(id) }
     }
 
     private func runImports(
-        _ items: [LinkedFolderScan.Item], from folder: URL, installedBefore: Set<String>, for id: UUID
+        _ items: [LinkedFolderScan.Item], from folder: URL, for id: UUID
     ) async {
         guard let importer, let link = folders.first(where: { $0.id == id }) else { return recheck(id) }
         guard let sourceRoot = link.sourceRoot else { return }
@@ -318,7 +318,7 @@ final class LinkedFolderCoordinator {
             commit(id) { link in
                 for item in items {
                     LinkedFolderPlanner.recordImport(item, importedID: nil, owned: false,
-                        mirrorsDeletions: link.mirrorsDeletions, installedBefore: installedBefore, in: &link.record)
+                        mirrorsDeletions: link.mirrorsDeletions, in: &link.record)
                 }
             }
             statuses[id]?.failure = error.localizedDescription
@@ -335,16 +335,16 @@ final class LinkedFolderCoordinator {
                 switch LinkedFolderPlanner.outcome(of: item, in: report) {
                 case .imported(let libraryID):
                     let identity = report.linkedDestinations[libraryID]
-                    let destination = LinkedFolderPlanner.recordImport(
+                    LinkedFolderPlanner.recordImport(
                         item, importedID: libraryID, owned: identity != nil, mirrorsDeletions: link.mirrorsDeletions,
-                        installedBefore: installedBefore, in: &link.record)
-                    if let identity, let destination {
+                        in: &link.record)
+                    if let identity {
                         if link.destinations == nil { link.destinations = [:] }
-                        link.destinations?[destination] = identity
+                        link.destinations?[libraryID] = identity
                     }
                 case .failed:
                     LinkedFolderPlanner.recordImport(item, importedID: nil, owned: false, mirrorsDeletions: link.mirrorsDeletions,
-                                                     installedBefore: installedBefore, in: &link.record)
+                                                     in: &link.record)
                 case .notReached:
                     notReached = true
                 }

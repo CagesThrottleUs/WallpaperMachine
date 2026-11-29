@@ -156,7 +156,7 @@ final class LinkedFolderScannerTests: XCTestCase {
     let installed = Set(first.items.map(\.libraryID))
     for item in first.items {
       LinkedFolderPlanner.recordImport(item, importedID: item.libraryID, owned: true, mirrorsDeletions: true,
-                                       installedBefore: [], in: &link.record)
+                                       in: &link.record)
     }
     try FileManager.default.removeItem(at: a)
     try FileManager.default.moveItem(at: b, to: a)
@@ -185,7 +185,7 @@ final class LinkedFolderScannerTests: XCTestCase {
     }
     let original = try replace(1)
     var record = LinkedFolderRecord()
-    LinkedFolderPlanner.recordImport(original, importedID: original.libraryID, owned: true, mirrorsDeletions: true, installedBefore: [], in: &record)
+    LinkedFolderPlanner.recordImport(original, importedID: original.libraryID, owned: true, mirrorsDeletions: true, in: &record)
     func look() throws -> LinkedFolderPlanner.Plan {
       let plan = LinkedFolderPlanner.plan(record: record, scan: .contents(try contents()), mirrorsDeletions: true, installed: [original.libraryID])
       record = plan.record
@@ -202,7 +202,7 @@ final class LinkedFolderScannerTests: XCTestCase {
       XCTAssertTrue(changing.needsRecheck)
     }
     let settled = try XCTUnwrap(look().imports.first)
-    LinkedFolderPlanner.recordImport(settled, importedID: settled.libraryID, owned: true, mirrorsDeletions: true, installedBefore: [original.libraryID], in: &record)
+    LinkedFolderPlanner.recordImport(settled, importedID: settled.libraryID, owned: true, mirrorsDeletions: true, in: &record)
     XCTAssertFalse(try look().needsRecheck)
     XCTAssertEqual(try look().imports, [])
   }

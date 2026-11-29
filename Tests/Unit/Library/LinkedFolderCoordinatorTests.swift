@@ -293,6 +293,43 @@ final class LinkedFolderCoordinatorTests: XCTestCase {
                    LinkedFolderDestinationIdentity.read(destination))
   }
 
+  func testCaseOnlyRenamePublishesAndTracksTheSameExactLibraryDirectory() async throws {
+    let library = root.appendingPathComponent("Library")
+    let folder = root.appendingPathComponent("Folder")
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    let source = folder.appendingPathComponent("rain.html"), renamed = folder.appendingPathComponent("Rain.html")
+    let id = "local-rain.html"
+    try Data("first".utf8).write(to: source)
+    let store = LibraryImportStore(library: library)
+    var published: [String] = []
+    coordinator.importer = { [unowned self] urls, linked in
+      let report = try await store.importAndWait(urls, linked: linked)
+      published += report.importedIDs
+      installed = Set(try FileManager.default.contentsOfDirectory(atPath: library.path))
+      return report
+    }
+    scanner.next = LinkedFolderScanner.scanNow(at: folder)
+    _ = try await link(mirror: true)
+    await look()
+    let intermediate = folder.appendingPathComponent("renaming")
+    try FileManager.default.moveItem(at: source, to: intermediate)
+    try FileManager.default.moveItem(at: intermediate, to: renamed)
+    for text in ["renamed and changed", "edited again"] {
+      try Data(text.utf8).write(to: renamed)
+      scanner.next = LinkedFolderScanner.scanNow(at: folder)
+      await look()
+      await look()
+      XCTAssertEqual(published.last, id)
+      XCTAssertEqual(installed, [id])
+      XCTAssertEqual(coordinator.folders.first?.record.entries.map(\.libraryID), [id])
+      XCTAssertEqual(coordinator.folders.first?.record.pendingRemovals, [])
+      XCTAssertEqual(try XCTUnwrap(coordinator.folders.first?.destinations?[id]),
+                     LinkedFolderDestinationIdentity.read(library.appendingPathComponent(id)))
+      XCTAssertEqual(try Data(contentsOf: library.appendingPathComponent(id).appendingPathComponent("Rain.html")), Data(text.utf8))
+    }
+    XCTAssertEqual(published, [id, id, id])
+  }
+
   func testImportSetupFailureIsReportedInsteadOfTreatedAsBusy() async throws {
     scanner.next = contents(["rain.mp4"])
     let id = try await link()

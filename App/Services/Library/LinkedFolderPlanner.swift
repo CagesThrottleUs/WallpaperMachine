@@ -125,7 +125,11 @@ enum LinkedFolderPlanner {
             } else if reserved.contains(item.libraryID.lowercased()) {
                 plan.needsRecheck = true
             } else if settled(item, in: &next, plan: &plan) {
-                plan.imports.append(item)
+                var target = item
+                if entry.libraryID.lowercased() == item.libraryID.lowercased() {
+                    target.libraryID = entry.libraryID
+                }
+                plan.imports.append(target)
                 reserved.insert(item.libraryID.lowercased())
             }
             entries.append(entry)
@@ -226,24 +230,18 @@ enum LinkedFolderPlanner {
     /// A renamed file that was changed comes back
     /// under its new name's id; the item under the old one is then due for removal when Mirror
     /// deletions is on.
-    @discardableResult static func recordImport(
+    static func recordImport(
         _ item: LinkedFolderScan.Item, importedID: String?, owned: Bool, mirrorsDeletions: Bool,
-        installedBefore: Set<String>, in record: inout LinkedFolderRecord
-    ) -> String? {
+        in record: inout LinkedFolderRecord
+    ) {
         record.pending[item.path] = nil
-        guard var id = importedID else {
+        guard let id = importedID else {
             record.failed[item.path] = item.stamp
-            return nil
+            return
         }
         record.failed[item.path] = nil
         let index = record.entries.firstIndex(where: { $0.path == item.path })
         let previous = index.map { record.entries[$0] }
-        // On a volume that ignores case, a file renamed only in case lands in the folder the
-        // library already had, under its old spelling: the entry keeps that spelling.
-        if let previous, previous.libraryID != id, previous.libraryID.lowercased() == id.lowercased(),
-           installedBefore.contains(previous.libraryID), !installedBefore.contains(id) {
-            id = previous.libraryID
-        }
         let entry = LinkedFolderRecord.Entry(path: item.path, libraryID: id, stamp: item.stamp, owned: owned)
         if let index, let previous {
             record.entries[index] = entry
@@ -259,7 +257,6 @@ enum LinkedFolderPlanner {
             record.entries.sort { $0.path < $1.path }
         }
         if owned { record.pendingRemovals.removeAll { $0 == id } }
-        return id
     }
 
     /// What an import report says became of `item`: the id it has in the library (identical
