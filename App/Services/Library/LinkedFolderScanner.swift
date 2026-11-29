@@ -81,6 +81,7 @@ struct LinkedFolderScanner: LinkedFolderScanning {
               let names = try? files.contentsOfDirectory(atPath: folder.path) else { return .unavailable }
 
         var items: [LinkedFolderScan.Item] = []
+        var dependencies: [String: String] = [:]
         var present = Set<String>()
         var identities: [String: LinkedFolderSourceIdentity] = [:]
         var excludedSources = Set<LinkedFolderSourceIdentity>()
@@ -112,13 +113,31 @@ struct LinkedFolderScanner: LinkedFolderScanning {
                 continue
             }
             guard let source = LinkedFolderSourceIdentity.read(url, values: values) else { unverifiable = true; continue }
-            guard !name.hasPrefix("."), WallpaperImportService.libraryID(forSourceNamed: name, isDirectory: isFolder) != nil
+            guard !name.hasPrefix("."), var libraryID = WallpaperImportService.libraryID(forSourceNamed: name, isDirectory: isFolder)
             else { excludedSources.insert(source); continue }
             identities[name] = source
             guard let stamp = Self.stamp(at: url, source: source, values: values) else { continue }
             // A project copied from the Workshop under another name is filed under its item's id.
-            guard let libraryID = WallpaperImportService.libraryID(forSourceAt: url, isDirectory: isFolder) else { continue }
+            if isFolder {
+                let project = WallpaperImportService.projectSource(at: url)
+                libraryID = project.id
+                dependencies[name] = project.dependency
+            }
             items.append(.init(path: name, libraryID: libraryID, stamp: stamp))
+        }
+        if !dependencies.isEmpty {
+            let stamps = Dictionary(items.map { ($0.path, $0.stamp) }, uniquingKeysWith: { first, _ in first })
+            items = items.compactMap { item in
+                guard let dependency = dependencies[item.path] else { return item }
+                var item = item
+                if present.contains(dependency) {
+                    guard let base = stamps[dependency], let source = base.source, let fingerprint = base.fingerprint else { return nil }
+                    item.stamp.presetBase = .init(name: dependency, sibling: .init(source: source, fingerprint: fingerprint))
+                } else {
+                    item.stamp.presetBase = .init(name: dependency, sibling: nil)
+                }
+                return item
+            }
         }
         guard LinkedFolderDirectoryVersion.read(folder) == version,
               LinkedFolderSourceIdentity.read(folder) == root else { return .unavailable }

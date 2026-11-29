@@ -629,6 +629,76 @@ final class ImportTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: library.appendingPathComponent("100").path))
     }
 
+    func testLinkedPresetWaitsForItsSiblingBaseAndUpdatesWhenOnlyTheBaseChanges() async throws {
+        let folder = root.appendingPathComponent("linked")
+        let base = folder.appendingPathComponent("100"), source = folder.appendingPathComponent("200")
+        try presetBase(at: base)
+        try preset(at: source)
+        let asset = base.appendingPathComponent("extra.dat")
+        var record = LinkedFolderRecord()
+        func look() -> [LinkedFolderScan.Item] {
+            let plan = LinkedFolderPlanner.plan(record: record, scan: LinkedFolderScanner.scanNow(at: folder),
+                                                mirrorsDeletions: false, installed: Set(record.entries.map(\.libraryID)).union(["100"]))
+            record = plan.record
+            return plan.imports
+        }
+        XCTAssertTrue(look().isEmpty)
+        try Data([1]).write(to: asset)
+        XCTAssertTrue(look().isEmpty)
+        let settled = try XCTUnwrap(look().first { $0.path == "200" })
+        let linked = try scanForImport(source)
+        let report = try await importer.importItems([source], into: library, duplicates: .replaceChanged, linked: linked) { _ in }
+        XCTAssertEqual(report.importedIDs, ["200"])
+        LinkedFolderPlanner.recordImport(settled, importedID: "200", owned: true, mirrorsDeletions: false, in: &record)
+        try Data([1, 2]).write(to: asset)
+        XCTAssertTrue(look().isEmpty)
+        XCTAssertEqual(look().map(\.path), ["200"])
+        let receipt = try XCTUnwrap(report.linkedDestinations["200"])
+        let update = try scanForImport(source, replacing: ["200": receipt])
+        let replaced = try await importer.importItems([source], into: library, duplicates: .replaceChanged, linked: update) { _ in }
+        XCTAssertEqual(replaced.replacedIDs, ["200"])
+        XCTAssertEqual(try Data(contentsOf: library.appendingPathComponent("200/extra.dat")), Data([1, 2]))
+    }
+
+    func testLinkedPresetDiscardsAStagedCopyWhenTheSiblingBaseStampChanged() async throws {
+        let folder = root.appendingPathComponent("linked")
+        let base = folder.appendingPathComponent("100"), source = folder.appendingPathComponent("200")
+        try presetBase(at: base)
+        try preset(at: source)
+        let asset = base.appendingPathComponent("extra.dat")
+        try Data([1]).write(to: asset)
+        _ = try await importOne(source)
+        let installed = library.appendingPathComponent("200")
+        let receipt = try XCTUnwrap(LinkedFolderDestinationIdentity.read(installed))
+        let linked = try scanForImport(source, replacing: ["200": receipt])
+        try Data([1, 2]).write(to: asset)
+        let report = try await importer.importItems([source], into: library, duplicates: .replaceChanged, linked: linked) { _ in }
+        XCTAssertEqual(report.changedSources, ["200"])
+        XCTAssertTrue(report.linkedDestinations.isEmpty)
+        XCTAssertEqual(LinkedFolderDestinationIdentity.read(installed), receipt)
+        XCTAssertEqual(try Data(contentsOf: installed.appendingPathComponent("extra.dat")), Data([1]))
+    }
+
+    func testLinkedPresetDoesNotSwitchFromInstalledBaseToANewOrEvictedSibling() async throws {
+        let folder = root.appendingPathComponent("linked")
+        let base = folder.appendingPathComponent("100"), source = folder.appendingPathComponent("200")
+        try presetBase(at: library.appendingPathComponent("100"))
+        try preset(at: source)
+        let linked = try scanForImport(source)
+        try presetBase(at: base)
+        let report = try await importer.importItems([source], into: library, duplicates: .replaceChanged, linked: linked) { _ in }
+        XCTAssertEqual(report.changedSources, ["200"])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: library.appendingPathComponent("200").path))
+        try FileManager.default.moveItem(at: base, to: folder.appendingPathComponent(".100.icloud"))
+        guard case .contents(let scan) = LinkedFolderScanner.scanNow(at: folder) else { return XCTFail("Root is readable") }
+        XCTAssertTrue(scan.present.contains("200"))
+        XCTAssertFalse(scan.items.contains { $0.path == "200" })
+        try FileManager.default.removeItem(at: folder.appendingPathComponent(".100.icloud"))
+        let fallback = try await importer.importItems([source], into: library, duplicates: .replaceChanged, linked: linked) { _ in }
+        XCTAssertEqual(fallback.importedIDs, ["200"])
+        try assertAssembledPreset("200")
+    }
+
     func testDownloadedPresetReusesAnInstalledBaseWithoutChangingIt() async throws {
         try presetBase(at: library.appendingPathComponent("100"))
         let original = try Data(contentsOf: library.appendingPathComponent("100/project.json"))

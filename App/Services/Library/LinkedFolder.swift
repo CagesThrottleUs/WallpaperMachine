@@ -90,6 +90,15 @@ struct LinkedFolderStamp: Codable, Equatable, Sendable {
     /// two files that swap names change the stamp although the totals do not.
     var fingerprint: String?
     var source: LinkedFolderSourceIdentity?
+    struct PresetBase: Codable, Equatable, Sendable {
+        struct Sibling: Codable, Equatable, Sendable {
+            let source: LinkedFolderSourceIdentity
+            let fingerprint: String
+        }
+        let name: String
+        let sibling: Sibling?
+    }
+    var presetBase: PresetBase?
 
     init(size: Int64, modified: Int64, fingerprint: String? = nil) {
         self.size = size

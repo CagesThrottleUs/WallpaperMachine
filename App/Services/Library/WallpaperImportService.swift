@@ -57,12 +57,27 @@ actor WallpaperImportService {
         let expected: [String: LinkedFolderScan.Item]
 
         func verifySource(_ candidate: URL, checkingStamp: Bool = false) throws {
-            guard let settled = expected[candidate.lastPathComponent]?.stamp, let source = settled.source else { throw ChangedSource() }
+            guard var settled = expected[candidate.lastPathComponent]?.stamp, let source = settled.source else { throw ChangedSource() }
+            let folder = candidate.deletingLastPathComponent()
+            if let base = settled.presetBase {
+                let beside = folder.appendingPathComponent(base.name)
+                if let sibling = base.sibling {
+                    if checkingStamp, LinkedFolderScanner.stamp(at: beside, source: sibling.source)?.fingerprint != sibling.fingerprint {
+                        throw ChangedSource()
+                    }
+                    guard LinkedFolderSourceIdentity.read(beside) == sibling.source else { throw ChangedSource() }
+                } else {
+                    guard LinkedFolderRemoval.isAbsent(beside) == true,
+                          LinkedFolderRemoval.isAbsent(folder.appendingPathComponent(".\(base.name).icloud")) == true
+                    else { throw ChangedSource() }
+                }
+                settled.presetBase = nil
+            }
             if checkingStamp {
                 guard LinkedFolderScanner.stamp(at: candidate, source: source) == settled else { throw ChangedSource() }
                 try Task.checkCancellation()
             }
-            guard LinkedFolderSourceIdentity.read(candidate.deletingLastPathComponent()) == sourceRoot,
+            guard LinkedFolderSourceIdentity.read(folder) == sourceRoot,
                   LinkedFolderSourceIdentity.read(candidate) == source else { throw ChangedSource() }
         }
     }
@@ -100,17 +115,15 @@ actor WallpaperImportService {
         return nil
     }
 
-    /// The library id an import gives `source`, reading a folder's manifest as the import does:
-    /// a folder whose name is not a Workshop id but whose manifest names the item it copies is
-    /// filed under that item's id.
-    nonisolated static func libraryID(forSourceAt source: URL, isDirectory: Bool) -> String? {
+    /// The id of this project and the base it copies, if it is a preset.
+    nonisolated static func projectSource(at source: URL) -> (id: String, dependency: String?) {
         let name = source.lastPathComponent
-        if isDirectory { return projectID(named: name, manifestAt: source) }
-        return libraryID(forSourceNamed: name, isDirectory: isDirectory)
+        let manifest = readManifest(at: source)
+        return (workshopID(name) ?? inferredWorkshopID(in: manifest) ?? name, presetDependency(in: manifest))
     }
 
     nonisolated private static func projectID(named name: String, manifestAt folder: URL) -> String {
-        workshopID(name) == nil ? inferredWorkshopID(of: folder) ?? name : name
+        workshopID(name) ?? inferredWorkshopID(in: readManifest(at: folder)) ?? name
     }
     nonisolated static let stagingPrefix = ".WallpaperMachine-import-"
     nonisolated static let stagingOwnerName = ".owner"
@@ -287,7 +300,7 @@ actor WallpaperImportService {
         case .project:
             if let preset = presetManifest(at: candidate) {
                 try buildPreset(preset, from: candidate, into: built, library: library,
-                                workshopID: Self.workshopID(id))
+                                workshopID: Self.workshopID(id), linked: linked)
             } else {
                 try validateProject(at: candidate)
                 try copySafely(candidate, to: built)
@@ -401,10 +414,19 @@ actor WallpaperImportService {
 
     /// Builds a self-contained wallpaper from a preset folder and the base it names, found beside
     /// the preset or already installed. The base is copied, never changed.
-    private func buildPreset(_ preset: Preset, from source: URL, into built: URL, library: URL, workshopID: String?) throws {
+    private func buildPreset(_ preset: Preset, from source: URL, into built: URL, library: URL, workshopID: String?,
+                             linked: LinkedImport?) throws {
         let beside = source.deletingLastPathComponent().appendingPathComponent(preset.dependency, isDirectory: true)
         let installed = library.appendingPathComponent(preset.dependency, isDirectory: true)
-        let base = try presetBase(of: preset, among: [beside, installed])
+        let candidates: [URL]
+        if let linked {
+            guard let expected = linked.expected[source.lastPathComponent]?.stamp.presetBase,
+                  expected.name == preset.dependency else { throw ChangedSource() }
+            candidates = [expected.sibling == nil ? installed : beside]
+        } else {
+            candidates = [beside, installed]
+        }
+        let base = try presetBase(of: preset, among: candidates)
         try requireRegularTree(base)
         try FileManager.default.copyItem(at: base, to: built)
         try overlay(source, onto: built) { try copySafely($0, to: $1) }
@@ -729,9 +751,13 @@ actor WallpaperImportService {
     /// validation then reports what is wrong with it.
     private func presetManifest(at root: URL) -> Preset? {
         guard let manifest = Self.readManifest(at: root),
-              ((manifest["type"] as? String) ?? "").isEmpty,
-              let dependency = Self.workshopID(manifest["dependency"]) else { return nil }
+              let dependency = Self.presetDependency(in: manifest) else { return nil }
         return Preset(manifest: manifest, dependency: dependency)
+    }
+
+    private static func presetDependency(in manifest: [String: Any]?) -> String? {
+        guard let manifest, ((manifest["type"] as? String) ?? "").isEmpty else { return nil }
+        return workshopID(manifest["dependency"])
     }
 
     /// The JSON object in `root/project.json`, or nil unless that is a regular file (not a link)
@@ -748,8 +774,8 @@ actor WallpaperImportService {
     /// manifest's `workshopid`, else the item its `workshopurl` points at. Only a whole positive
     /// number counts. The folder name is not consulted (a title like "2077" is not an id), and a
     /// manifest naming nothing usable leaves the folder name as the library id.
-    nonisolated private static func inferredWorkshopID(of folder: URL) -> String? {
-        guard let manifest = readManifest(at: folder) else { return nil }
+    nonisolated private static func inferredWorkshopID(in manifest: [String: Any]?) -> String? {
+        guard let manifest else { return nil }
         // A fraction, an exponent (`1e3`) or a number too large for 64 bits is a measurement, not an identifier.
         let isMeasurement = (manifest["workshopid"] as? NSNumber).map { ["f", "d"].contains(String(cString: $0.objCType)) } ?? false
         if !isMeasurement, let id = Self.workshopID(manifest["workshopid"]) { return id }

@@ -62,6 +62,9 @@ A look reads the folder's top level only (`LinkedFolderScanner`): every file the
 (videos, pictures, HTML) and every Wallpaper Engine project folder (one holding a
 `project.json`). A project's stamp is its total size, its newest date and a digest of each
 file's relative path, size, date and file id, so two files swapping names count as a change.
+When a preset names a base project beside it, both directories must settle before import.
+Changing only the base also updates the preset. An unreadable or evicted sibling makes the
+preset wait; the installed base is used only if no sibling was present in the linked folder.
 A project copied from the Workshop under another name gets the id its manifest names, as the
 import gives it. Hidden files, links and other files are skipped; subfolders that are not
 projects are not entered. Every name the folder lists counts as present, even when it cannot
@@ -153,7 +156,8 @@ before the retry, the pending cleanup is dropped without touching the new item's
   another folder with the same name on the same disk, cannot authorize an import or a removal.
   Imports verify the root and source identities before reading. Before reporting an identical
   copy or publishing a staged one, they verify those identities and compare the current
-  source stamp with the settled scan, including each file's metadata in a project folder.
+  source stamp with the settled scan, including each file's metadata in a project folder
+  and the identity and contents stamp of any sibling base copied for a preset.
   A mismatch discards the result and triggers another scan. This is not an atomic filesystem
   snapshot: an edit after the check, or one that preserves identity, size and recorded
   modification time, can go undetected.
