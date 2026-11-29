@@ -25,6 +25,12 @@ and moves whatever falls past ten verbatim into a monthly file under
 [archive/](archive/); promote anything durable before it goes. Editing an
 entry's recorded result is not allowed.
 
+## 2026-11-29 — Linked updates across renames, cloud eviction and in-place edits
+
+- 178 targeted native tests passed across the scanner, planner, coordinator, importer, FSEvents watcher and panel removal suites.
+- python3 scripts/test.py — all 37 Python test modules passed; 5,553 native tests passed, 0 failed, 70 skipped. A previous run on the case-only change spanned system sleep; its four failures passed in isolation and on an unchanged full rerun.
+- The real FSEvents regression moved a temporary parent and observed a subsequent file edit. Cloud placeholder cases used temporary APFS files, not a live iCloud service. No physical remount, desktop UI test or Release build.
+
 ## 2026-11-29 — Linked-folder identity checks and collision-safe library moves
 
 - Reproduced a source directory replaced after scanning: the old importer overwrote the installed project with unrelated bytes. After the fix the installed directory and its contents survive; source replacement during staging also defers publication.
@@ -94,13 +100,3 @@ Settings → Library & Steam → Linked folders: import what a folder gains, opt
 - An isolated Sparkle 2.10 host with disposable Ed25519 keys discovered the signed update without fetching the archive, retried a 502 once at the alternate endpoint, and rejected a modified feed without a retry.
 - Focused Release tooling checks include signed appcast/ZIP verification and rejecting tampering; the legacy DMG manifest still resolves from both GitHub repository names. Debug packaging preflight passed with existing local Homebrew macOS-floor and crc-catalog notice warnings.
 - Companion website: nine Worker route tests, typecheck and build passed. No desktop installation/restart, Release build, notarization, deployment or publication. Configure the dedicated Actions signing key pair and deploy the update routes before shipping.
-
-## 2026-11-26 — Lock screen and screen saver keep interactive scene layer choices (#262)
-
-- Two independent, offscreen Native Metal renderers loaded Workshop 3632513108 with null audio. Clicking its character switch showed Female Rover on the desktop; a fresh renderer showed Male Rover. Importing the 55-byte layer reply showed Female Rover without replaying the click.
-- The existing Wallpaper Engine 2.8.0.42 default frames at 30.06/45.86 seconds were compared with scripts/we_reference.py before and after. Mean absolute difference: 18.09 → 18.09 and 19.03 → 19.04; pixels off by >48: 15.93% and 17.49%, unchanged. Those captures contain no click and do not verify a lock transition.
-- python3 scripts/test.py: 731 Python tests; 5,489 native tests passed, 70 skipped, none failed. The focused lock-screen, handoff and authority selection passed 35/35.
-- python3 scripts/check_rust.py: core, bridge, integrations and shader suites exited 0. Five real-window cases were excluded; desktop/media/network opt-ins stayed off.
-- python3 scripts/build.py --renderer-only rebuilt the archive and bindings. The six interactive-layer tests cover delayed writes, switch-back, release of omitted values, and invalid input. A detached CAMetalLayer separately verified the native notification and restore while paused.
-- The first check_renderer.py --project run exposed a crash in the diagnostic PPM writer: mono glyph atlases have one byte per pixel, not four. After rebuilding the probe, WE_TEST_RANDOM_SEED=1 python3 scripts/check_renderer.py --skip-build --project <project.json> exited 0. All 12 generated scenes and the reported project matched between pooled and isolated rendering; the project still logs a pre-existing malformed particle bounds value. Optional corpus, local video and energy checks were skipped.
-- No desktop interaction, real macOS lock/saver transition, install or Release app build. Windows reference shots were reused, not recaptured.
